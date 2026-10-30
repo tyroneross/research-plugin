@@ -4925,14 +4925,23 @@ def _doctor_report(*, read_only: bool = False) -> dict[str, Any]:
         ensure_db()
         conn = db_connect()
     chain_ok, chain_errors = _verify_event_chain(conn)
-    disk_files = list(content_path("topics").glob("**/*.md"))
+    # Archived entries live in archive/ (not archive/raw/) and stay indexed with
+    # status 'archived'; topics/ keeps a redirect stub so links still resolve.
+    disk_files = list(content_path("topics").glob("**/*.md")) + list(content_path("archive").glob("*.md"))
     malformed: list[dict[str, str]] = []
+    broken_redirects: list[dict[str, str]] = []
+    redirect_stubs = 0
     slug_counts: dict[str, int] = {}
     for path in disk_files:
         try:
             fm, _ = parse_frontmatter(path.read_text(), fatal=False)
         except (OSError, ValueError) as exc:
             malformed.append({"path": str(path), "reason": str(exc)})
+            continue
+        if fm.get("status") == "archived" and fm.get("redirect") and not fm.get("slug"):
+            redirect_stubs += 1
+            if not (path.parent / str(fm["redirect"])).resolve().is_file():
+                broken_redirects.append({"path": str(path), "redirect": str(fm["redirect"])})
             continue
         slug = str(fm.get("slug") or "")
         if not slug:
@@ -4943,6 +4952,7 @@ def _doctor_report(*, read_only: bool = False) -> dict[str, Any]:
     db_entries = conn.execute("SELECT COUNT(*) AS n FROM entries").fetchone()["n"]
     counts = {
         "disk_topic_files": len(disk_files),
+        "archive_redirect_stubs": redirect_stubs,
         "db_entries": db_entries,
         "runs": conn.execute("SELECT COUNT(*) AS n FROM research_runs").fetchone()["n"],
         "events": conn.execute("SELECT COUNT(*) AS n FROM audit_events").fetchone()["n"],
@@ -5074,6 +5084,7 @@ def _doctor_report(*, read_only: bool = False) -> dict[str, Any]:
         "event_chain": {"passed": chain_ok, "errors": chain_errors},
         "disk_index_parity": {"passed": len(slug_counts) == db_entries, "disk_valid_unique_slugs": len(slug_counts), "db_entries": db_entries},
         "frontmatter": {"passed": not malformed, "malformed": malformed},
+        "archive_redirects": {"passed": not broken_redirects, "stubs": redirect_stubs, "broken": broken_redirects},
         "duplicate_slugs": {"passed": not duplicates, "slugs": duplicates},
         "run_provenance": {
             "passed": (not provenance_rows or all(count == 0 for count in provenance_unknown.values())) and not provenance_snapshot_errors,

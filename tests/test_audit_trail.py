@@ -1305,3 +1305,32 @@ def test_explicit_actor_flags_beat_detected_host(tmp_path: Path) -> None:
                   "--session-id", "given", "--tool-version", "v9")
     row = _run_actor(tmp_path, "run-explicit")
     assert (row["actor_id"], row["session_id"], row["tool_version"], row["host"]) == ("named", "given", "v9", "claude_code")
+
+
+def _write_entry(tmp_path: Path, slug: str) -> Path:
+    entry = tmp_path / f"{slug}.md"
+    entry.write_text(
+        f"---\nslug: {slug}\ntitle: Archive fixture\ntopics: [testing]\n---\n"
+        "## TL;DR\n\nFixture.\n\n## Notes\n\nNote.\n\n## Raw\n\nText.\n"
+    )
+    return entry
+
+
+def test_doctor_accepts_archive_stubs_and_reports_broken_redirects(tmp_path: Path) -> None:
+    run_cli(tmp_path, "init")
+    for slug in ("testing.keep", "testing.gone"):
+        run_cli(tmp_path, "save", "--file", str(_write_entry(tmp_path, slug)), "--no-index")
+    run_cli(tmp_path, "archive", "testing.gone")
+    report = json.loads(run_cli(tmp_path, "doctor", "--json").stdout)
+    assert report["status"] == "passed"
+    checks = report["checks"]
+    assert checks["frontmatter"]["passed"], checks["frontmatter"]
+    assert checks["archive_redirects"] == {"passed": True, "stubs": 1, "broken": []}
+    assert checks["disk_index_parity"]["passed"], checks["disk_index_parity"]
+    assert checks["duplicate_slugs"]["passed"]
+
+    stub = tmp_path / "content" / "topics" / "testing" / "testing.gone.md"
+    stub.write_text(stub.read_text().replace("archive/testing.gone.md", "archive/missing.md"))
+    report = json.loads(run_cli(tmp_path, "doctor", "--json", expected=1).stdout)
+    broken = report["checks"]["archive_redirects"]
+    assert not broken["passed"] and broken["broken"][0]["redirect"].endswith("archive/missing.md")
