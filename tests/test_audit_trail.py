@@ -1251,3 +1251,57 @@ def test_mixed_evidence_connections_preserve_basis_and_assertion(tmp_path: Path)
     rejected = json.loads(run_cli(tmp_path, 'run-merge', '--contract', str(contract), '--result', str(result), expected=2).stdout)
     assert rejected['status'] == 'invalid'
     assert any('target_claim_id' in error for error in rejected['errors'])
+
+
+def _run_with_env(tmp_path: Path, extra_env: dict[str, str], *args: str) -> None:
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("CLAUDE", "CODEX_", "RALLY_", "RESEARCH_"))}
+    env.update(
+        {
+            "RESEARCH_BASE_DIR": str(tmp_path / "content"),
+            "RESEARCH_CONTENT_DIR": str(tmp_path / "content"),
+            "RESEARCH_INDEX_DIR": str(tmp_path / "index"),
+            **extra_env,
+        }
+    )
+    result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=ROOT, env=env,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _run_actor(tmp_path: Path, run_id: str) -> sqlite3.Row:
+    conn = sqlite3.connect(tmp_path / "index" / ".db.sqlite3")
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT * FROM research_runs WHERE run_id=?", (run_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def test_run_without_actor_flags_records_the_detected_host(tmp_path: Path) -> None:
+    _run_with_env(tmp_path, {}, "init")
+    for run_id, env, expected in [
+        ("run-claude", {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "sess-claude-123",
+                        "RALLY_TOOL_ID": "easy-terminal:abc"},
+         ("host-agent", "easy-terminal:abc", "claude_code", "sess-claude-123")),
+        ("run-codex", {"CODEX_THREAD_ID": "thread-9"},
+         ("host-agent", "codex:thread-9", "codex", "thread-9")),
+        ("run-plain", {"USER": "someone"},
+         ("local-cli", "someone", "local", "unknown")),
+    ]:
+        contract = tmp_path / f"{run_id}.json"
+        contract.write_text(json.dumps(one_task_contract(run_id)))
+        _run_with_env(tmp_path, env, "run-init", "--contract", str(contract))
+        row = _run_actor(tmp_path, run_id)
+        assert (row["actor_type"], row["actor_id"], row["host"], row["session_id"]) == expected
+        assert row["tool_version"].startswith("research-"), row["tool_version"]
+
+
+def test_explicit_actor_flags_beat_detected_host(tmp_path: Path) -> None:
+    _run_with_env(tmp_path, {}, "init")
+    contract = tmp_path / "c.json"
+    contract.write_text(json.dumps(one_task_contract("run-explicit")))
+    _run_with_env(tmp_path, {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "detected"},
+                  "run-init", "--contract", str(contract), "--actor-id", "named",
+                  "--session-id", "given", "--tool-version", "v9")
+    row = _run_actor(tmp_path, "run-explicit")
+    assert (row["actor_id"], row["session_id"], row["tool_version"], row["host"]) == ("named", "given", "v9", "claude_code")

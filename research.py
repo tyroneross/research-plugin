@@ -643,13 +643,67 @@ def _contract_hash(contract: dict[str, Any]) -> str:
     return "sha256:" + _sha256_text(_canonical_json(payload))
 
 
+_TOOL_VERSION_CACHE: str | None = None
+
+
+def _detected_tool_version() -> str:
+    """Plugin version plus the checkout's commit, e.g. research-0.6.1+d153bd2."""
+    global _TOOL_VERSION_CACHE
+    if _TOOL_VERSION_CACHE is None:
+        root = Path(__file__).resolve().parent
+        try:
+            version = str(json.loads((root / "package.json").read_text(encoding="utf-8")).get("version") or "")
+        except (OSError, ValueError):
+            version = ""
+        try:
+            commit = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
+                capture_output=True, text=True, timeout=2, check=False,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            commit = ""
+        label = f"research-{version}" if version else ""
+        if commit:
+            label = f"{label}+{commit}" if label else f"research+{commit}"
+        _TOOL_VERSION_CACHE = label or "unknown"
+    return _TOOL_VERSION_CACHE
+
+
+def _detected_host_session(env: dict[str, str]) -> tuple[str, str]:
+    """Identify the agent host and its session from variables the host itself sets."""
+    if env.get("CLAUDECODE"):
+        return "claude_code", env.get("CLAUDE_CODE_SESSION_ID", "")
+    codex_session = env.get("CODEX_THREAD_ID") or env.get("CODEX_SESSION_ID")
+    if codex_session:
+        return "codex", codex_session
+    return "", env.get("RALLY_SESSION_ID", "")
+
+
 def _actor_from_args(args: argparse.Namespace) -> dict[str, str]:
+    """Explicit flags win, then RESEARCH_* variables, then what the running host reports.
+
+    Saves used to record "unknown" whenever a caller omitted the flags, which left
+    most runs without an audit trail. Detection fills the gap; it never overrides
+    a value the caller supplied.
+    """
+    env = os.environ
+    host, session = _detected_host_session(dict(env))
+    if host:
+        default_type = "host-agent"
+        default_id = env.get("RALLY_TOOL_ID") or (f"{host}:{session[:8]}" if session else host)
+    else:
+        default_type = "local-cli"
+        default_id = env.get("RALLY_TOOL_ID") or env.get("USER") or "unknown"
+
+    def pick(attr: str, var: str, fallback: str) -> str:
+        return str(getattr(args, attr, None) or env.get(var) or fallback or "unknown")
+
     return {
-        "actor_type": str(getattr(args, "actor_type", None) or os.environ.get("RESEARCH_ACTOR_TYPE") or "unknown"),
-        "actor_id": str(getattr(args, "actor_id", None) or os.environ.get("RESEARCH_ACTOR_ID") or "unknown"),
-        "host": str(getattr(args, "host", None) or os.environ.get("RESEARCH_HOST") or "unknown"),
-        "session_id": str(getattr(args, "session_id", None) or os.environ.get("RESEARCH_SESSION_ID") or "unknown"),
-        "tool_version": str(getattr(args, "tool_version", None) or os.environ.get("RESEARCH_TOOL_VERSION") or "unknown"),
+        "actor_type": pick("actor_type", "RESEARCH_ACTOR_TYPE", default_type),
+        "actor_id": pick("actor_id", "RESEARCH_ACTOR_ID", default_id),
+        "host": pick("host", "RESEARCH_HOST", host or "local"),
+        "session_id": pick("session_id", "RESEARCH_SESSION_ID", session),
+        "tool_version": pick("tool_version", "RESEARCH_TOOL_VERSION", _detected_tool_version()),
     }
 
 
