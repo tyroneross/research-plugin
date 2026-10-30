@@ -907,6 +907,7 @@ def _record_sources_for_entry(
     entry_slug: str,
 ) -> list[str]:
     observation_ids: list[str] = []
+    unhashed: list[str] = []
     for item in sources:
         source = {"url": item} if isinstance(item, str) else dict(item or {})
         url = source.get("url") or source.get("source_url")
@@ -920,7 +921,13 @@ def _record_sources_for_entry(
         captured_at = str(source.get("captured_at") or source.get("captured") or now_iso())
         content_hash = _validate_hash_ref(source.get("content_hash"), "content_hash")
         normalized_hash = _validate_hash_ref(source.get("normalized_hash"), "normalized_hash")
-        if canonical_url.startswith("file:") and content_hash:
+        if canonical_url.startswith("file:") and not content_hash:
+            # A local source can be hashed at save time; no host tool is needed.
+            local_path = Path(urllib.parse.unquote(urllib.parse.urlsplit(canonical_url).path))
+            if local_path.is_file():
+                content_hash = "sha256:" + _file_sha256(local_path)
+                source["content_hash_origin"] = "hashed by save from the local file"
+        elif canonical_url.startswith("file:") and content_hash:
             local_path = Path(urllib.parse.unquote(urllib.parse.urlsplit(canonical_url).path))
             if local_path.is_file():
                 actual_hash = "sha256:" + _file_sha256(local_path)
@@ -938,6 +945,7 @@ def _record_sources_for_entry(
             _validate_iso_date(source.get("modified_at") or source.get("modified"), "modified_at")
         if not content_hash:
             source.setdefault("content_hash_unknown_reason", "not provided by entry source metadata")
+            unhashed.append(canonical_url)
         if not published_at:
             source.setdefault("published_at_unknown_reason", "not provided by entry source metadata")
         observation_status = str(
@@ -1006,6 +1014,13 @@ def _record_sources_for_entry(
             ),
         )
         observation_ids.append(observation_id)
+    if unhashed:
+        print(
+            f"WARNING: {entry_slug}: {len(unhashed)} source(s) saved without content_hash; their claims stay "
+            "ineligible until a hashed capture is recorded (source-record --manifest with content_hash). "
+            f"First: {unhashed[0]}",
+            file=sys.stderr,
+        )
     return observation_ids
 
 
@@ -5021,12 +5036,32 @@ def _doctor_report(*, read_only: bool = False) -> dict[str, Any]:
             SELECT observation_id, entry_slug, source_id, status,
                    CASE WHEN content_hash='' THEN 1 ELSE 0 END AS missing_content_hash,
                    CASE WHEN published_at IS NULL OR published_at='' THEN 1 ELSE 0 END AS missing_published_at
-            FROM source_observations
-            WHERE status='incomplete' OR content_hash=''
+            FROM source_observations o
+            WHERE (status='incomplete' OR content_hash='')
+              AND NOT EXISTS (
+                SELECT 1 FROM source_observations later
+                WHERE later.source_id=o.source_id
+                  AND later.status!='incomplete' AND COALESCE(later.content_hash,'')!=''
+                  AND later.captured_at>=o.captured_at
+              )
             ORDER BY captured_at, observation_id
             """
         )
     ]
+    # The table is append-only, so a recapture cannot rewrite the old row. A later
+    # hashed observation of the same source supersedes it; count, don't flag.
+    superseded_observations = conn.execute(
+        """
+        SELECT COUNT(*) AS n FROM source_observations o
+        WHERE (status='incomplete' OR content_hash='')
+          AND EXISTS (
+            SELECT 1 FROM source_observations later
+            WHERE later.source_id=o.source_id
+              AND later.status!='incomplete' AND COALESCE(later.content_hash,'')!=''
+              AND later.captured_at>=o.captured_at
+          )
+        """
+    ).fetchone()["n"]
     receipt_integrity_errors: list[dict[str, str]] = []
     indexed_receipt_paths: set[str] = set()
     for row in conn.execute("SELECT receipt_id, receipt_hash, receipt_path FROM calculation_receipts ORDER BY created_at"):
@@ -5097,6 +5132,7 @@ def _doctor_report(*, read_only: bool = False) -> dict[str, Any]:
             "passed": not entries_missing_source_history and not incomplete_observations,
             "entries_missing_normalized_history": sorted(entries_missing_source_history),
             "incomplete_observations": incomplete_observations,
+            "superseded_incomplete_observations": superseded_observations,
         },
         "calculation_receipt_integrity": {
             "passed": not receipt_integrity_errors,

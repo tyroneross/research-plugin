@@ -15,7 +15,7 @@ SOURCE_HASH = "sha256:" + "a" * 64
 NORMALIZED_HASH = "sha256:" + "b" * 64
 
 
-def run_cli(tmp_path: Path, *args: str, expected: int = 0) -> subprocess.CompletedProcess[str]:
+def run_cli(tmp_path: Path, *args: str, expected: int | None = 0) -> subprocess.CompletedProcess[str]:
     content = tmp_path / "content"
     index = tmp_path / "index"
     env = os.environ.copy()
@@ -34,7 +34,7 @@ def run_cli(tmp_path: Path, *args: str, expected: int = 0) -> subprocess.Complet
         text=True,
         timeout=30,
     )
-    assert result.returncode == expected, result.stdout + result.stderr
+    assert expected is None or result.returncode == expected, result.stdout + result.stderr
     return result
 
 
@@ -1334,3 +1334,46 @@ def test_doctor_accepts_archive_stubs_and_reports_broken_redirects(tmp_path: Pat
     report = json.loads(run_cli(tmp_path, "doctor", "--json", expected=1).stdout)
     broken = report["checks"]["archive_redirects"]
     assert not broken["passed"] and broken["broken"][0]["redirect"].endswith("archive/missing.md")
+
+
+def test_save_hashes_local_sources_and_warns_on_unhashed_web_sources(tmp_path: Path) -> None:
+    run_cli(tmp_path, "init")
+    local = tmp_path / "notes.txt"
+    local.write_text("local evidence\n")
+    entry = tmp_path / "e.md"
+    entry.write_text(
+        "---\nslug: testing.hashing\ntitle: Hashing\ntopics: [testing]\nsources:\n"
+        f"  - url: {local.as_uri()}\n    captured_at: 2026-10-29T10:00:00-07:00\n    published_at: 2026-10-01\n"
+        "  - url: https://example.org/page\n    captured_at: 2026-10-29T10:00:00-07:00\n    published_at: 2026-10-01\n"
+        "---\n## TL;DR\n\nx\n\n## Notes\n\nx\n\n## Raw\n\nx\n"
+    )
+    result = run_cli(tmp_path, "save", "--file", str(entry), "--no-index")
+    assert "1 source(s) saved without content_hash" in result.stderr and "example.org/page" in result.stderr
+    conn = sqlite3.connect(tmp_path / "index" / ".db.sqlite3")
+    rows = dict(conn.execute(
+        "SELECT s.canonical_url, o.content_hash FROM source_observations o JOIN sources s USING(source_id)"
+    ).fetchall())
+    conn.close()
+    expected = "sha256:" + hashlib.sha256(local.read_bytes()).hexdigest()
+    assert rows[next(u for u in rows if u.startswith("file:"))] == expected
+    assert not rows[next(u for u in rows if u.startswith("https:"))]
+
+
+def test_doctor_ignores_incomplete_observations_superseded_by_a_hashed_recapture(tmp_path: Path) -> None:
+    run_cli(tmp_path, "init")
+    entry = tmp_path / "e.md"
+    entry.write_text(
+        "---\nslug: testing.recapture\ntitle: Recapture\ntopics: [testing]\nsources:\n"
+        "  - url: https://example.org/research?a=1\n    captured_at: 2026-08-01T10:00:00-07:00\n    published_at: 2026-08-01\n"
+        "---\n## TL;DR\n\nx\n\n## Notes\n\nx\n\n## Raw\n\nx\n"
+    )
+    run_cli(tmp_path, "save", "--file", str(entry), "--no-index")
+    before = json.loads(run_cli(tmp_path, "doctor", "--json", expected=1).stdout)["checks"]["source_history"]
+    assert len(before["incomplete_observations"]) == 1
+    contract = tmp_path / "c.json"
+    contract.write_text(json.dumps(one_task_contract("run-test")))
+    run_cli(tmp_path, "run-init", "--contract", str(contract))
+    run_cli(tmp_path, "source-record", "--manifest", str(source_manifest(tmp_path)), "--run-id", "run-test")
+    after = json.loads(run_cli(tmp_path, "doctor", "--json", expected=None).stdout)["checks"]["source_history"]
+    assert after["incomplete_observations"] == []
+    assert after["superseded_incomplete_observations"] == 1
