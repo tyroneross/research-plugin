@@ -1377,3 +1377,36 @@ def test_doctor_ignores_incomplete_observations_superseded_by_a_hashed_recapture
     after = json.loads(run_cli(tmp_path, "doctor", "--json", expected=None).stdout)["checks"]["source_history"]
     assert after["incomplete_observations"] == []
     assert after["superseded_incomplete_observations"] == 1
+
+
+def test_doctor_skips_tool_state_folders_under_topics(tmp_path: Path) -> None:
+    run_cli(tmp_path, "init")
+    state = tmp_path / "content" / "topics" / "testing" / ".bookmark"
+    state.mkdir(parents=True)
+    (state / "bookmark.context.md").write_text("tool state, not research\n")
+    report = json.loads(run_cli(tmp_path, "doctor", "--json").stdout)
+    assert report["checks"]["frontmatter"]["passed"], report["checks"]["frontmatter"]
+
+
+def test_post_write_hook_saves_entries_skips_notes_and_records_failure_reason(tmp_path: Path) -> None:
+    content, index = tmp_path / "content", tmp_path / "index"
+    topic = content / "topics" / "testing"
+    (topic / ".bookmark").mkdir(parents=True)
+    files = {
+        "testing.hook.md": "---\nslug: testing.hook\ntitle: Hook\ntopics: [testing]\n---\n## TL;DR\n\nx\n",
+        "notes.md": "plain notes\n",
+        "noslug.md": "---\ntitle: no slug\n---\nx\n",
+        ".bookmark/b.md": "state\n",
+    }
+    env = {k: v for k, v in os.environ.items() if not k.endswith("PLUGIN_ROOT")}
+    env.update(RESEARCH_PLUGIN_ROOT=str(ROOT), RESEARCH_CONTENT_DIR=str(content),
+               RESEARCH_BASE_DIR=str(content), RESEARCH_INDEX_DIR=str(index))
+    for name, text in files.items():
+        (topic / name).write_text(text)
+        payload = json.dumps({"tool_input": {"file_path": str(topic / name)}})
+        result = subprocess.run(["bash", str(ROOT / "hooks" / "post-write-reingest.sh")], input=payload,
+                                env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+    events = [json.loads(line) for line in (index / "telemetry" / "hook-events.jsonl").read_text().splitlines()]
+    assert {Path(e["source_path"]).name: e["status"] for e in events} == {"testing.hook.md": "passed", "noslug.md": "failed"}
+    assert "slug" in next(e for e in events if e["status"] == "failed")["stderr_tail"]

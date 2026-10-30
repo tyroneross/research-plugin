@@ -49,15 +49,26 @@ esac
 
 # Only fire for research entries under <content-root>/topics/**.md
 case "$file_path" in
+  "$content_root"/topics/*/.*/*|"$content_root"/topics/.*/*)
+    # Another tool's state directory (.bookmark, .build-loop) is not research.
+    ;;
   "$content_root"/topics/*/*.md)
+    # Only entries carry frontmatter; notes and drafts stored beside them are not saved.
+    [ "$(head -c 3 "$file_path" 2>/dev/null)" = "---" ] || exit 0
     hook_status=0
-    python3 "$plugin_root/research.py" save --file "$file_path" --skip-symlink \
-      --actor-type host-hook --actor-id post-write-reingest --host "$host_kind" \
-      --tool-version "${RESEARCH_TOOL_VERSION:-unknown}" >/dev/null 2>&1 || hook_status=$?
+    # Pass host only when known so save can detect it; unset flags never record "unknown".
+    host_args=()
+    [ "$host_kind" != "unknown" ] && host_args=(--host "$host_kind")
+    [ -n "${RESEARCH_TOOL_VERSION:-}" ] && host_args+=(--tool-version "$RESEARCH_TOOL_VERSION")
+    save_err=$(python3 "$plugin_root/research.py" save --file "$file_path" --skip-symlink \
+      --actor-type host-hook --actor-id post-write-reingest "${host_args[@]}" 2>&1 >/dev/null) || hook_status=$?
     mkdir -p "$index_root/telemetry" 2>/dev/null || true
-    python3 -c 'import json,sys,datetime
+    # Keep the tail of save's stderr so a failure says why instead of only that it failed.
+    printf '%s' "$save_err" | python3 -c 'import json,sys,datetime
 p,source,status,host=sys.argv[1:]
+err=sys.stdin.read().strip()[-800:]
 event={"timestamp":datetime.datetime.now().astimezone().isoformat(),"event":"post_write_reingest","source_path":source,"status":"passed" if status=="0" else "failed","exit_code":int(status),"host":host}
+if err: event["stderr_tail"]=err
 with open(p,"a",encoding="utf-8") as f: f.write(json.dumps(event,separators=(",",":"))+"\n")' \
       "$index_root/telemetry/hook-events.jsonl" "$file_path" "$hook_status" "$host_kind" 2>/dev/null || true
     ;;

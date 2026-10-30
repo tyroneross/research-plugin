@@ -4942,7 +4942,12 @@ def _doctor_report(*, read_only: bool = False) -> dict[str, Any]:
     chain_ok, chain_errors = _verify_event_chain(conn)
     # Archived entries live in archive/ (not archive/raw/) and stay indexed with
     # status 'archived'; topics/ keeps a redirect stub so links still resolve.
-    disk_files = list(content_path("topics").glob("**/*.md")) + list(content_path("archive").glob("*.md"))
+    topics_root = content_path("topics")
+    disk_files = [
+        path for path in topics_root.glob("**/*.md")
+        # Other tools' state folders (.bookmark, .build-loop) are not research.
+        if not any(part.startswith(".") for part in path.relative_to(topics_root).parts[:-1])
+    ] + list(content_path("archive").glob("*.md"))
     malformed: list[dict[str, str]] = []
     broken_redirects: list[dict[str, str]] = []
     redirect_stubs = 0
