@@ -1,5 +1,5 @@
 {
-  "description": "research plugin hooks — auto-reingest entries on Write/Edit, rebuild indexes",
+  "description": "research plugin hooks \u2014 auto-reingest entries on Write/Edit, rebuild indexes",
   "hooks": {
     "PostToolUse": [
       {
@@ -8,7 +8,8 @@
           {
             "type": "command",
             "command": "root=\"${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT:-$CLAUDE_PROJECT_DIR}}}\"; if [ -n \"$root\" ] && [ -x \"$root/hooks/post-write-reingest.sh\" ]; then \"$root/hooks/post-write-reingest.sh\"; else printf '{}'; fi",
-            "timeout": 15
+            "timeout": 15,
+            "async": true
           }
         ]
       }
