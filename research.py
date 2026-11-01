@@ -1120,7 +1120,14 @@ def cmd_init(args: argparse.Namespace) -> int:
 # ---------- save ----------
 
 def _slug_to_path(slug: str) -> Path:
-    return content_path("topics", top_level_topic(slug), f"{slug}.md")
+    if (not isinstance(slug, str) or not slug or slug != slug.strip()
+            or slug.startswith('.') or any(c in slug for c in '/\\')
+            or any(ord(c) < 32 or ord(c) == 127 for c in slug)):
+        raise ValueError("slug must be a nonempty filename without path separators or control characters")
+    path = content_path("topics", top_level_topic(slug), f"{slug}.md")
+    if not path.resolve().is_relative_to(CONTENT_DIR.resolve() / 'topics'):
+        raise ValueError("slug destination escapes the research topics directory")
+    return path
 
 
 def _resolve_collision(slug: str, fm: dict) -> str:
@@ -1579,6 +1586,12 @@ def cmd_save(args: argparse.Namespace) -> int:
         print("ERROR: entry missing slug in frontmatter", file=sys.stderr)
         return 2
 
+    try:
+        _slug_to_path(fm["slug"])
+    except (ValueError, OSError, RuntimeError) as exc:
+        print(f"ERROR: invalid slug: {exc}", file=sys.stderr)
+        return 2
+
     # Required defaults, coercing explicit-null (None) to empty-list/defaults
     fm.setdefault("created", today_iso())
     fm["reviewed"] = today_iso()
@@ -1638,7 +1651,11 @@ def cmd_save(args: argparse.Namespace) -> int:
         print(line, file=sys.stderr)
 
     # Determine canonical path
-    canonical = _slug_to_path(fm["slug"])
+    try:
+        canonical = _slug_to_path(fm["slug"])
+    except (ValueError, OSError, RuntimeError) as exc:
+        print(f"ERROR: invalid slug: {exc}", file=sys.stderr)
+        return 2
     canonical.parent.mkdir(parents=True, exist_ok=True)
     sections = split_sections(body)
 
@@ -4887,6 +4904,8 @@ def _doctor_report(*, read_only: bool = False) -> dict[str, Any]:
             slug_counts[slug] = slug_counts.get(slug, 0) + 1
     duplicates = sorted(slug for slug, count in slug_counts.items() if count > 1)
     db_entries = conn.execute("SELECT COUNT(*) AS n FROM entries").fetchone()["n"]
+    db_slugs = {row["slug"] for row in conn.execute("SELECT slug FROM entries")}
+    disk_slugs = set(slug_counts)
     counts = {
         "disk_topic_files": len(disk_files),
         "db_entries": db_entries,
@@ -5018,7 +5037,13 @@ def _doctor_report(*, read_only: bool = False) -> dict[str, Any]:
     conn.close()
     checks = {
         "event_chain": {"passed": chain_ok, "errors": chain_errors},
-        "disk_index_parity": {"passed": len(slug_counts) == db_entries, "disk_valid_unique_slugs": len(slug_counts), "db_entries": db_entries},
+        "disk_index_parity": {
+            "passed": disk_slugs == db_slugs,
+            "disk_valid_unique_slugs": len(slug_counts),
+            "db_entries": db_entries,
+            "missing_from_index": sorted(disk_slugs - db_slugs),
+            "missing_from_disk": sorted(db_slugs - disk_slugs),
+        },
         "frontmatter": {"passed": not malformed, "malformed": malformed},
         "duplicate_slugs": {"passed": not duplicates, "slugs": duplicates},
         "run_provenance": {

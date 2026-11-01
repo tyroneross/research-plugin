@@ -1251,3 +1251,36 @@ def test_mixed_evidence_connections_preserve_basis_and_assertion(tmp_path: Path)
     rejected = json.loads(run_cli(tmp_path, 'run-merge', '--contract', str(contract), '--result', str(result), expected=2).stdout)
     assert rejected['status'] == 'invalid'
     assert any('target_claim_id' in error for error in rejected['errors'])
+
+
+def test_doctor_detects_equal_count_but_different_entry_identities(tmp_path: Path) -> None:
+    run_cli(tmp_path, 'init')
+    topic = tmp_path / 'content/topics/a'
+    topic.mkdir(parents=True)
+    (topic / 'new.md').write_text('---\nslug: a.new\n---\n## TL;DR\nNew entry\n')
+    conn = sqlite3.connect(tmp_path / 'index/.db.sqlite3')
+    conn.execute("INSERT INTO entries (slug, path, sources) VALUES (?, ?, ?)", ('a.old', str(topic / 'old.md'), '[]'))
+    conn.commit()
+    conn.close()
+    report = json.loads(run_cli(tmp_path, 'doctor', '--json', expected=1).stdout)
+    check = report['checks']['disk_index_parity']
+    assert check['disk_valid_unique_slugs'] == check['db_entries'] == 1
+    assert not check['passed']
+    assert check['missing_from_index'] == ['a.new']
+    assert check['missing_from_disk'] == ['a.old']
+
+
+def test_save_rejects_slug_paths_and_symlink_escape(tmp_path: Path) -> None:
+    run_cli(tmp_path, 'init')
+    draft = tmp_path / 'draft.md'
+    outside = tmp_path / 'escaped'
+    for slug in (str(outside), '../escaped', 'safe/../../escaped', r'safe\escaped', ['bad']):
+        draft.write_text('---\nslug: ' + json.dumps(slug) + '\n---\n## TL;DR\nKeep this contained\n')
+        result = run_cli(tmp_path, 'save', '--file', str(draft), expected=2)
+        assert 'slug' in result.stderr.lower()
+        assert not outside.with_suffix('.md').exists()
+    outside.mkdir()
+    (tmp_path / 'content/topics/safe').symlink_to(outside, target_is_directory=True)
+    draft.write_text('---\nslug: safe.escape\n---\n## TL;DR\nKeep this contained\n')
+    run_cli(tmp_path, 'save', '--file', str(draft), expected=2)
+    assert list(outside.iterdir()) == []
