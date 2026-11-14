@@ -230,3 +230,36 @@ def test_approach_receipt_cli_is_read_only(tmp_path):
     route = json.loads(result.stdout)
     assert route['approaches'] == ['seeded_snowball'] and route['persist'] is False
     assert not (tmp_path / 'corpus').exists() and not (tmp_path / 'index').exists()
+
+
+@pytest.mark.parametrize('query', [
+    'schema', 'table', 'database', 'metric', 'sql',
+    'Explain metadata schema choices', 'Compare database tooling',
+    'Building a personal Rust crate library/registry: log every Rust crate ... metadata schema, reuse detection, versioning, duplication detection, tooling',
+])
+def test_topic_nouns_do_not_require_computation(query):
+    route = research._research_route({'query': query})
+    assert route['workflow'] == 'general'
+    assert route['computation'] == 'on_demand'
+    assert route['web_required'] is True
+    assert 'python' not in route['required_capabilities']
+
+
+@pytest.mark.parametrize('contract', [
+    {'workflow': 'quantitative'}, {'methods': ['measurement']},
+    {'approaches': ['scenario_analysis']}, {'workflow': 'general'},
+])
+def test_host_on_demand_is_never_upgraded(contract):
+    route = research._research_route({'query': 'Calculate values', **contract, 'computation': 'on_demand'})
+    assert route['computation'] == 'on_demand'
+    assert 'python' not in route['required_capabilities']
+
+
+@pytest.mark.parametrize('policy,expected', [('web', True), ('mixed', True), ('supplied', False), ('local', False)])
+def test_web_default_follows_source_policy(policy, expected):
+    assert research._research_route({'query': 'Explain this', 'source_policy': policy})['web_required'] is expected
+
+
+@pytest.mark.parametrize('query', ['webbing', 'internetwork', 'resources', 'supermarket', 'latestish'])
+def test_web_pattern_matches_whole_words(query):
+    assert research._research_route({'query': query, 'source_policy': 'local'})['web_required'] is False

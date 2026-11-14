@@ -2019,15 +2019,8 @@ DEPTH_HIGH_STAKES_PATTERNS = [
 ]
 
 DEPTH_QUANT_PATTERNS = [
-    r"\bcalculate\b",
-    r"\bquantitative\b",
-    r"\bmetric\b",
-    r"\bmetrics\b",
-    r"\bcsv\b",
-    r"\bdatabase\b",
-    r"\bsql\b",
-    r"\btable\b",
-    r"\bschema\b",
+    r"\b(?:calculate|compute|aggregate)\b",
+    r"\b(?:analy[sz]e|profile)\b.*\b(?:csv|dataset|supplied data|attached data)\b",
 ]
 
 
@@ -2175,7 +2168,7 @@ def _research_depth_profile(query: str) -> dict[str, Any]:
         workflow = "synthesis"
 
     web_required = _matches_any(text, DEPTH_FRESHNESS_PATTERNS) or bool(
-        re.search(r"\bweb|internet|sources|pricing|competitor|market|latest\b", text)
+        re.search(r"\b(?:web|internet|sources|pricing|competitor|market|latest)\b", text)
     )
 
     if score >= 5:
@@ -2328,20 +2321,24 @@ def _research_route(request: dict[str, Any]) -> dict[str, Any]:
     method_hints = {"review": r"systematic review|meta-analysis", "qualitative": r"thematic analysis|interview coding", "measurement": r"psychometric|measurement validity", "causal": r"causal effect|causal inference", "forecast": r"\bforecast", "simulation": r"\bsimulat", "hypothesis": r"hypothesis generation", "experiment": r"design an experiment|randomized trial", "optimize": r"\boptimization\b", "formal": r"formal proof|prove a theorem", "archival": r"archival|historical records"}
     if "methods" not in values:
         methods = [name for name, pattern in method_hints.items() if re.search(pattern, text)]
-    quant = profile["workflow"] == "quantitative" or "scenario_analysis" in approaches or bool(set(methods) & {"measurement", "causal", "forecast", "simulation", "optimize"}) or bool(re.search(r"\b(calculate|calculation|arithmetic|percentage|average|confidence interval|meta-analysis)\b", text))
-    workflow = values.get("workflow", "quantitative" if quant else profile["workflow"])
-    quant = quant or workflow == "quantitative" or values.get("computation") == "required"
-    computation = values.get("computation", "required" if quant else "on_demand")
-    if quant and computation == "on_demand":
-        computation = "required"
+    computation_hint = (profile["workflow"] == "quantitative" or "scenario_analysis" in approaches
+                        or bool(set(methods) & {"measurement", "causal", "forecast", "simulation", "optimize"}))
+    workflow = values.get("workflow", "quantitative" if computation_hint else profile["workflow"])
+    computation_needed = computation_hint or workflow == "quantitative"
+    computation = values.get("computation", "required" if computation_needed else "on_demand")
     execution = values.get("allowed_execution", "plan_only")
     source_policy = values.get("source_policy", "mixed")
     blockers = []
-    if quant and computation == "forbidden":
+    if computation_needed and computation == "forbidden":
         blockers.append("Calculation is required but execution of calculations is forbidden; return a plan or sourced inputs only.")
     if profile["web_required"] and source_policy in {"supplied", "local"}:
         blockers.append("Current external evidence is needed but source policy excludes web access; report the freshness gap.")
-    required = sorted({c for method in methods for c in RESEARCH_METHODS[method][1]} | ({"python"} if quant else set()))
+    required = {c for method in methods for c in RESEARCH_METHODS[method][1]}
+    if computation == "on_demand":
+        required.discard("python")
+    elif computation == "required" or computation_needed:
+        required.add("python")
+    required = sorted(required)
     missing = sorted(set(required) - set(capabilities)) if capabilities is not None else []
     if missing:
         blockers.append("Missing capabilities: " + ", ".join(missing) + "; provide a method plan, not an executed result.")
@@ -2367,7 +2364,7 @@ def _research_route(request: dict[str, Any]) -> dict[str, Any]:
                                 "completion_rule": RESEARCH_APPROACHES[name][2]} for name in approaches],
         "depth": values.get("depth", profile["depth"]), "workflow": workflow,
         "verification": values.get("verification", "adjudication" if re.search(r"\b(contested|conflicting evidence|sources disagree|adversarial)\b", text) else "standard"), "domain": values.get("domain", "general"),
-        "source_policy": source_policy, "web_required": profile["web_required"],
+        "source_policy": source_policy, "web_required": source_policy in {"web", "mixed"} or profile["web_required"],
         "persist": values.get("persist", profile["persist"]), "computation": computation,
         "allowed_execution": execution, "required_capabilities": required,
         "missing_capabilities": missing, "capabilities_checked": capabilities is not None,
