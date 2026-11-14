@@ -845,14 +845,8 @@ def _canonical_source_url(value: str) -> str:
     return urllib.parse.urlunsplit((parsed.scheme.lower(), netloc, path, parsed.query, ""))
 
 
-def _record_sources_for_entry(
-    conn: sqlite3.Connection,
-    *,
-    sources: list[Any],
-    run_id: str,
-    entry_slug: str,
-) -> list[str]:
-    observation_ids: list[str] = []
+def _entry_source_records(sources: list[Any], *, strict: bool = False):
+    """Validate and prepare source metadata without touching disk or SQLite."""
     for item in sources:
         source = {"url": item} if isinstance(item, str) else dict(item or {})
         url = source.get("url") or source.get("source_url")
@@ -861,8 +855,9 @@ def _record_sources_for_entry(
         try:
             canonical_url = _canonical_source_url(str(url))
         except ValueError:
+            if strict:
+                raise
             continue
-        source_id = "src-" + _sha256_text(canonical_url)[:32]
         captured_at = str(source.get("captured_at") or source.get("captured") or now_iso())
         content_hash = _validate_hash_ref(source.get("content_hash"), "content_hash")
         normalized_hash = _validate_hash_ref(source.get("normalized_hash"), "normalized_hash")
@@ -890,6 +885,19 @@ def _record_sources_for_entry(
             source.get("status")
             or ("captured" if content_hash and (published_at or source.get("published_at_unknown_reason")) else "incomplete")
         )
+        yield source, canonical_url, captured_at, content_hash, normalized_hash, published_at, observation_status
+
+
+def _record_sources_for_entry(
+    conn: sqlite3.Connection,
+    *,
+    sources: list[Any],
+    run_id: str,
+    entry_slug: str,
+) -> list[str]:
+    observation_ids: list[str] = []
+    for source, canonical_url, captured_at, content_hash, normalized_hash, published_at, observation_status in _entry_source_records(sources):
+        source_id = "src-" + _sha256_text(canonical_url)[:32]
         observation_key = _canonical_json({
             "source_id": source_id,
             "run_id": run_id,
@@ -1132,6 +1140,8 @@ def _slug_to_path(slug: str) -> Path:
 
 def _resolve_collision(slug: str, fm: dict) -> str:
     """If an entry with this slug exists with a different created date, bump -v2."""
+    if not DB_PATH.exists():
+        return slug
     conn = db_connect()
     existing = conn.execute(
         "SELECT created FROM entries WHERE slug = ?", (slug,)
@@ -1573,15 +1583,72 @@ def save_topic_scatter_warnings(slug: str, fm: dict[str, Any], content_root: Pat
     return lines
 
 
+def _entry_row(fm: dict, body: str, entry_path: Path) -> tuple:
+    """Validate frontmatter and build the SQLite row before writes."""
+    _slug_to_path(fm["slug"])
+    if type(fm.get("corroboration", 0)) is not int:
+        raise ValueError("corroboration must be an integer")
+    for key in ("topics", "projects", "tags", "sources", "related", "inbound"):
+        if not isinstance(fm.get(key, []), list):
+            raise ValueError(f"{key} must be a list")
+    for key in ("topics", "projects", "tags", "related", "inbound"):
+        if any(not isinstance(value, str) for value in fm.get(key, [])):
+            raise ValueError(f"{key} must contain strings")
+    for key in ("title", "status", "workflow", "topic_velocity", "confidence", "created", "reviewed"):
+        if key in fm and not isinstance(fm[key], str):
+            raise ValueError(f"{key} must be a string")
+    for key in ("created", "reviewed"):
+        _validate_iso_date(fm.get(key), key)
+    if not isinstance(fm.get("verification") or {}, dict):
+        raise ValueError("verification must be an object")
+    list(_entry_source_records(fm.get("sources", []), strict=True))
+    sections = split_sections(body)
+    verification = fm.get("verification") or {}
+    return (
+        fm["slug"],
+        str(entry_path.resolve()),
+        fm.get("title", ""),
+        json.dumps(fm.get("topics", [])),
+        json.dumps(fm.get("projects", [])),
+        json.dumps(fm.get("tags", [])),
+        json.dumps(fm.get("sources", [])),
+        fm.get("status", "evergreen"),
+        fm.get("workflow", "general"),
+        fm.get("created", today_iso()),
+        fm.get("reviewed", today_iso()),
+        fm.get("topic_velocity", "medium"),
+        fm.get("confidence", "inferred"),
+        fm.get("corroboration", 0),
+        sections["tldr"],
+        sections["notes"],
+        sections["raw"],
+        json.dumps(verification),
+        json.dumps(fm.get("inbound", [])),
+    )
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("x") as out:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def cmd_save(args: argparse.Namespace) -> int:
-    ensure_layout()
-    ensure_db()
     src_path = Path(args.file).resolve()
     if not src_path.exists():
         print(f"ERROR: file not found: {src_path}", file=sys.stderr)
         return 2
     text = src_path.read_text()
     fm, body = parse_frontmatter(text)
+    if not isinstance(fm, dict):
+        print("ERROR: frontmatter must be an object", file=sys.stderr)
+        return 2
     if not fm.get("slug"):
         print("ERROR: entry missing slug in frontmatter", file=sys.stderr)
         return 2
@@ -1620,22 +1687,10 @@ def cmd_save(args: argparse.Namespace) -> int:
         if fm.get(list_key) is None:
             fm[list_key] = default
 
-    # Reject malformed claimed identities before writing the canonical file.
     try:
-        for item in fm.get("sources", []):
-            source = {"url": item} if isinstance(item, str) else dict(item or {})
-            url = source.get("url") or source.get("source_url")
-            if not url:
-                continue
-            canonical_source = _canonical_source_url(str(url))
-            claimed_hash = _validate_hash_ref(source.get("content_hash"), "content_hash")
-            _validate_hash_ref(source.get("normalized_hash"), "normalized_hash")
-            if canonical_source.startswith("file:") and claimed_hash:
-                local_path = Path(urllib.parse.unquote(urllib.parse.urlsplit(canonical_source).path))
-                if local_path.is_file() and "sha256:" + _file_sha256(local_path) != claimed_hash:
-                    raise ValueError(f"content_hash does not match local file: {local_path}")
+        _entry_row(fm, body, _slug_to_path(fm["slug"]))
     except (TypeError, ValueError) as exc:
-        print(f"ERROR: invalid source metadata: {exc}", file=sys.stderr)
+        print(f"ERROR: invalid frontmatter: {exc}", file=sys.stderr)
         return 2
 
     # Collision resolution
@@ -1656,7 +1711,6 @@ def cmd_save(args: argparse.Namespace) -> int:
     except (ValueError, OSError, RuntimeError) as exc:
         print(f"ERROR: invalid slug: {exc}", file=sys.stderr)
         return 2
-    canonical.parent.mkdir(parents=True, exist_ok=True)
     sections = split_sections(body)
 
     # For project symlink line preview
@@ -1666,36 +1720,12 @@ def cmd_save(args: argparse.Namespace) -> int:
     # Strip internal tldr_preview before writing frontmatter
     write_fm = {k: v for k, v in fm.items() if k != "tldr_preview"}
     new_text = dump_frontmatter(write_fm, body)
-    canonical.write_text(new_text)
+    row = _entry_row(fm, body, canonical)
 
-    # If source was elsewhere, move the original (unless it's the canonical path already)
-    if src_path.resolve() != canonical.resolve() and args.move_source:
-        src_path.unlink()
-
-    # DB upsert
+    ensure_layout()
+    ensure_db()
+    canonical.parent.mkdir(parents=True, exist_ok=True)
     conn = db_connect()
-    verification = write_fm.get("verification") or {}
-    row = (
-        fm["slug"],
-        str(canonical),
-        fm.get("title", ""),
-        json.dumps(fm.get("topics", [])),
-        json.dumps(fm.get("projects", [])),
-        json.dumps(fm.get("tags", [])),
-        json.dumps(fm.get("sources", [])),
-        fm.get("status", "evergreen"),
-        fm.get("workflow", "general"),
-        fm.get("created", today_iso()),
-        fm.get("reviewed", today_iso()),
-        fm.get("topic_velocity", "medium"),
-        fm.get("confidence", "inferred"),
-        int(fm.get("corroboration", 0)),
-        sections["tldr"],
-        sections["notes"],
-        sections["raw"],
-        json.dumps(verification),
-        json.dumps(fm.get("inbound", [])),
-    )
     with conn:
         _ensure_run(
             conn,
@@ -1761,7 +1791,7 @@ def cmd_save(args: argparse.Namespace) -> int:
             payload={
                 "slug": fm["slug"],
                 "canonical_path": str(canonical),
-                "canonical_sha256": _file_sha256(canonical),
+                "canonical_sha256": hashlib.sha256(new_text.encode()).hexdigest(),
                 "source_observation_ids": observation_ids,
                 "projects": fm.get("projects", []),
                 "topics": fm.get("topics", []),
@@ -1778,6 +1808,7 @@ def cmd_save(args: argparse.Namespace) -> int:
                 payload={"completed_at": completed_at, "final_entry_slug": fm["slug"]},
                 actor_snapshot=actor,
             )
+        _atomic_write_text(canonical, new_text)
     conn.close()
 
     # v0.3.1: plugin-managed projects get ONE symlink at <content-root>/projects/<name>/<slug>.md.
@@ -1800,6 +1831,9 @@ def cmd_save(args: argparse.Namespace) -> int:
     if not skip_index:
         _rebuild_indexes()
         _rebuild_portfolio()
+
+    if src_path != canonical.resolve() and args.move_source:
+        src_path.unlink()
 
     print(f"Saved: {fm['slug']}")
     print(f"  Canonical: {canonical}")
@@ -3365,7 +3399,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 def _normalise_entry_frontmatter(fm: dict) -> dict:
     """Apply DB-safe defaults without rewriting the source markdown."""
-    if not fm.get("slug"):
+    if not isinstance(fm, dict) or not fm.get("slug"):
         raise ValueError("entry missing slug in frontmatter")
     out = dict(fm)
     out.setdefault("created", today_iso())
@@ -3394,29 +3428,7 @@ def _reingest(entry_path: Path) -> str:
     text = entry_path.read_text()
     fm, body = parse_frontmatter(text)
     fm = _normalise_entry_frontmatter(fm)
-    sections = split_sections(body)
-    verification = fm.get("verification") or {}
-    row = (
-        fm["slug"],
-        str(entry_path.resolve()),
-        fm.get("title", ""),
-        json.dumps(fm.get("topics", [])),
-        json.dumps(fm.get("projects", [])),
-        json.dumps(fm.get("tags", [])),
-        json.dumps(fm.get("sources", [])),
-        fm.get("status", "evergreen"),
-        fm.get("workflow", "general"),
-        fm.get("created", today_iso()),
-        fm.get("reviewed", today_iso()),
-        fm.get("topic_velocity", "medium"),
-        fm.get("confidence", "inferred"),
-        int(fm.get("corroboration", 0) or 0),
-        sections["tldr"],
-        sections["notes"],
-        sections["raw"],
-        json.dumps(verification),
-        json.dumps(fm.get("inbound", [])),
-    )
+    row = _entry_row(fm, body, entry_path)
     conn = db_connect()
     conn.execute(
         """
@@ -3450,6 +3462,20 @@ def _reingest(entry_path: Path) -> str:
     conn.commit()
     conn.close()
     return fm["slug"]
+
+
+def cmd_reindex_entry(args: argparse.Namespace) -> int:
+    entry_path = Path(args.file).resolve()
+    try:
+        fm, body = parse_frontmatter(entry_path.read_text(), fatal=False)
+        fm = _normalise_entry_frontmatter(fm)
+        _entry_row(fm, body, entry_path)
+        ensure_db()
+        _reingest(entry_path)
+    except (OSError, TypeError, ValueError) as exc:
+        print(f"ERROR: cannot reindex entry: {exc}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def _topic_entry_paths() -> list[Path]:
@@ -4891,6 +4917,8 @@ def _doctor_report(*, read_only: bool = False) -> dict[str, Any]:
     for path in disk_files:
         try:
             fm, _ = parse_frontmatter(path.read_text(), fatal=False)
+            if not isinstance(fm, dict):
+                raise ValueError("frontmatter must be an object")
         except (OSError, ValueError) as exc:
             malformed.append({"path": str(path), "reason": str(exc)})
             continue
@@ -5032,7 +5060,11 @@ def _doctor_report(*, read_only: bool = False) -> dict[str, Any]:
             if actual_input_hash != item.get("content_hash"):
                 merge_integrity_errors.append({"event_id": row["event_id"], "reason": "merge_input_hash_mismatch"})
     conn.close()
+    hook_queue = index_path(".hook-reingest")
+    hook_records = sorted(str(path) for pattern in ("*.json", "*.failed", "*.invalid", "*.missing")
+                          for path in hook_queue.glob(pattern))
     checks = {
+        "hook_reingest": {"passed": not hook_records, "records": hook_records},
         "event_chain": {"passed": chain_ok, "errors": chain_errors},
         "disk_index_parity": {
             "passed": disk_slugs == db_slugs,
@@ -7909,6 +7941,10 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--session-id", help="Host session identifier; defaults to unknown")
     sp.add_argument("--tool-version", help="Plugin/runtime version; defaults to unknown")
     sp.set_defaults(func=cmd_save)
+
+    sp = sub.add_parser("reindex-entry", help="Refresh an entry's search row without rewriting authorship or markdown")
+    sp.add_argument("--file", required=True)
+    sp.set_defaults(func=cmd_reindex_entry)
 
     sp = sub.add_parser("search", help="Full-text search (FTS5 + BM25)")
     sp.add_argument("query")

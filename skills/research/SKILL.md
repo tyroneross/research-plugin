@@ -318,7 +318,7 @@ Always include:
 
 2. **Detect project** — If `cwd` is under `~/dev/git-folder/<name>/`, set `projects: [<name>]`. Otherwise `projects: []`.
 
-3. **Write three-layer markdown file** with YAML frontmatter:
+3. **Write a draft outside `topics/`**, such as a file in the configured research `inbox/`, with YAML frontmatter and three layers:
    - Frontmatter schema: see `references/persistence.md`.
    - `## TL;DR` (≤150 words, extractive — use bolded phrases from Notes).
    - `## Notes` (body with **bolded** key passages, `[[backlinks]]`, inline `[T1: url]` citations).
@@ -330,7 +330,7 @@ Always include:
    ```bash
    python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/research.py" save --file <path-to-entry>
    ```
-   The script upserts into SQLite, creates project symlink + INDEX.md line when `projects[]` is non-empty, and the PostToolUse hook regenerates `~/dev/research/index.md`, `by-topic.md`, `by-project.md`, and per-topic MOCs.
+   `save` validates frontmatter and prepares the database row before writing, atomically replaces the canonical entry, upserts SQLite, creates managed project symlinks, and directly rebuilds central indexes, per-topic MOCs, and PORTFOLIO.md unless `--no-index` is set. Python writes do not trigger the edit hook. The hook handles host edits to canonical entries through `reindex-entry`, preserving their research run and authorship; exhausted retries remain visible in `doctor`.
 
 6. **Verify (v0.2+)** — For entries with numeric, citation, symbolic, or code claims:
    ```bash
