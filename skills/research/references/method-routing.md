@@ -4,14 +4,10 @@ Use the requested outcome and evidence needed to justify it. A discipline is a s
 
 ## Contract and precedence
 
-1. Read the user's intended output and explicit constraints.
-2. Classify `task_shape` and an ordered `methods` list in the host. No external classifier API is needed. An empty methods list means ordinary information research.
-   Separately apply [approach-selection.md](approach-selection.md) and choose an
-   ordered `approaches` list (or `[]`). Explain the choice and rejected alternative
-   in the decision card; check input availability before dependent execution.
-3. Put explicit user controls in `overrides`; put host classification in the top-level fields. Overrides win over host classification, which wins over tentative keyword defaults.
-4. Run `research.py route --request-file <request.json> --json`. Raw `route --query "..." --json` is a provisional hint, not a semantic decision.
-5. Review the receipt's reasons, confidence, capability gaps and stage requirements. If ambiguous, record an alternative in the decision card. Resolve consequential missing input before dependent execution.
+The routing procedure lives in [the research skill](../SKILL.md#workflow-detection).
+This reference defines fields, methods and evidence requirements; it does not
+add another preflight call. The CLI accepts the same contract through inline
+`--request` or a saved `--request-file`.
 
 ```json
 {
@@ -43,7 +39,7 @@ a candidate alone does not activate tools or change constraints.
 | Depth | `light`, `standard`, `deep`; effort only |
 | Verification | `standard`, `adjudication`; contested claims require a contradiction ledger and evidence review, not default debate |
 | Source policy | `supplied`, `local`, `web`, `mixed`; host access rules still apply |
-| Computation | `required`, `on_demand`, `forbidden`; quantitative work upgrades on-demand to required; forbidden work stays blocked |
+| Computation | `required`, `on_demand`, `forbidden`; explicit on_demand is preserved; forbidden calculations stay blocked |
 | Execution | `plan_only` (default), `local`, `agents`; availability does not grant permission |
 | Persistence | Boolean, independent of effort; explicit false wins at every depth |
 
@@ -75,7 +71,7 @@ For discovery starting from an idea, expert tip, or article, apply the [seeded s
 
 Use the lightest structure that meets the method's evidence requirements. Depth source counts are planning guidance for open research, not quotas for a supplied dataset, a proof or an experiment. Apply the method's evidence rules and record unavailable source lanes instead of padding citations. Add independent extraction, a challenger or a bounded search lane only for a named gap. Adjudication checks source independence, dates, definitions and conflicting evidence; agreement between agents is not validation.
 
-All derived quantities load `quantitative-analysis.md`. Existing scripts come first; reviewed Python handles unsupported calculations. Validate formulas, units, denominators, reference cases and uncertainty. Preserve executed artifacts and failed checks. The route's `calculation_contract` lists the required evidence.
+All derived quantities load `quantitative-analysis.md`. Existing scripts come first; reviewed Python handles unsupported calculations. Validate formulas, units, denominators, reference cases and uncertainty. Preserve executed artifacts and failed checks. The route's `calculation_contract`, emitted with `--verbose`, lists the required evidence.
 
 Keep route confidence (`clear`, `tentative`, `needs_input`) separate from claim certainty. After execution, report each section as executed, validated within scope, inconclusive or blocked, backed by artifacts. Do not label an architecture validated merely because routing succeeded. Method profiles are informed by the linked research assessments, with evidence strength and limitations retained there:
 

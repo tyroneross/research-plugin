@@ -2274,7 +2274,7 @@ RESEARCH_APPROACHES = {
         "decision and outcome metric; common baseline and forecast vintage; demand/supply/cost inputs; deliberate variables; formulas and constraints",
         "scenario differences reconciled to changed assumptions; calculations and sensitivity checks executed; assumptions distinguished from predictions"),
     "thematic_synthesis": (
-        "skills/research/references/approach-selection.md#thematic-synthesis",
+        "skills/research/references/approach-execution.md#thematic-synthesis",
         "bounded supplied corpus; synthesis question; source locators and independence; analytic approach",
         "themes trace to excerpts; dissent and exceptions preserved; relevant, irrelevant and missing source coverage accounted for"),
     "longitudinal_update": (
@@ -2282,7 +2282,7 @@ RESEARCH_APPROACHES = {
         "previous research state; new dated evidence; entity and period alignment; active decision questions",
         "strengthened, weakened, contradicted and superseded claims traced through a dated change record; prior evidence preserved"),
     "expert_interview": (
-        "skills/research/references/approach-selection.md#expert-interview",
+        "skills/research/references/approach-execution.md#expert-interview",
         "unresolved evidence gaps; expert role and firsthand visibility; interview permissions; prioritized neutral questions",
         "questions mapped to gaps; completed interviews have attributed excerpts and reconciled claims; an interview guide alone remains a plan"),
 }
@@ -2418,8 +2418,19 @@ def _research_route(request: dict[str, Any]) -> dict[str, Any]:
 
 def cmd_route(args: argparse.Namespace) -> int:
     try:
-        request = json.loads(Path(args.request_file).expanduser().read_text()) if args.request_file else {"query": args.query}
+        if args.request_file:
+            request = json.loads(Path(args.request_file).expanduser().read_text())
+        elif args.request:
+            request = json.loads(args.request)
+        else:
+            request = {"query": args.query}
         result = _research_route(request)
+        if not args.verbose:
+            for key in ("reasons", "calculation_contract"):
+                result.pop(key)
+            for contract in result["stages"] + result["approach_contracts"]:
+                for key in ("required_inputs", "completion_rule"):
+                    contract.pop(key)
     except (OSError, ValueError) as exc:
         print(f"ERROR: invalid route request: {exc}", file=sys.stderr)
         return 2
@@ -2428,7 +2439,7 @@ def cmd_route(args: argparse.Namespace) -> int:
           f"Status: {result['status']} ({result['confidence']})\n"
           f"Approaches: {', '.join(result['approaches']) or 'ordinary research'}; candidates: {', '.join(x['approach'] for x in result['approach_candidates']) or 'none'}\n"
           f"Computation: {result['computation']}; persistence: {result['persist']}\n" +
-          "\n".join(result["blockers"] or result["reasons"]))
+          "\n".join(result["blockers"] or result.get("reasons", [])))
     return 0
 
 
@@ -7962,6 +7973,8 @@ def main(argv: list[str] | None = None) -> int:
     route_input = sp.add_mutually_exclusive_group(required=True)
     route_input.add_argument("--query", help="Raw request; returns tentative routing hints")
     route_input.add_argument("--request-file", help="JSON host classification and explicit user overrides")
+    route_input.add_argument("--request", help="Inline JSON host classification and explicit user overrides")
+    sp.add_argument("--verbose", action="store_true", help="Include static method, approach and calculation contract text")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_route)
 

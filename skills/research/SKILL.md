@@ -11,14 +11,36 @@ Phase 1 is **query optimization**: identify one or more meta-questions, decompos
 
 ## Workflow Detection
 
-Before selecting a workflow, apply `references/method-routing.md`: classify the task shape and research method in the host, then validate the contract with `research.py route --request-file <request.json> --json`. Explicit user overrides win. The CLI's keyword hints are tentative; domain labels alone do not select a method. Preserve depth, verification, source policy, computation and persistence as independent controls.
+Review any entry command's receipt against the intended answer and explicit user
+controls before reusing it; a raw `--query` receipt contains tentative defaults.
+Reuse it without another call only when those fields match the host's reading.
+Otherwise classify or correct the contract in the host and validate once inline:
 
-For practical approach selection, read [approach-selection.md](references/approach-selection.md).
-Match the intended answer and available evidence to an ordered `approaches` list,
-or explicitly choose `[]` for ordinary research. Record the reason and rejected
-alternative in the decision card. Resolve tentative `approach_candidates` before
-sourcing; the CLI validates selections and returns their input/completion
-contracts, but never substitutes keyword matching for the host's judgment.
+```bash
+python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/research.py" route --request '<JSON contract>' --json
+```
+
+Set `query`, `task_shape`, ordered `methods` (or `[]` for ordinary research),
+and `approaches` when already known. Put explicit user controls in `overrides`.
+Overrides win over host classification, which wins over tentative keyword hints.
+Keep depth, verification, source policy, computation, execution and persistence
+independent. Topic nouns such as schema or database do not request computation.
+For uncertain method choices or supported field details, read
+[method-routing.md](references/method-routing.md); ordinary research needs no
+method reference. `--request-file` remains available for saved contracts.
+
+Read [approach-selection.md](references/approach-selection.md) only when
+`approach_selection_required` is true. Select or reject the tentative candidates
+with an ordered `approaches` list (or `[]`), record the rationale and rejected
+alternative in the decision card, then validate the changed contract inline.
+An already selected approach loads its returned reference for execution; it does
+not require the selection guide unless the flag is true.
+
+Review status, confidence, blockers, required capabilities, stage dependencies
+and approach references before sourcing. Resolve consequential missing inputs
+before dependent execution. Request `--verbose` only when the static method,
+approach input/completion rules or calculation contract are needed. Routing
+validates a plan; it grants no execution permission and proves no result.
 
 When findings combine financial, quantitative and qualitative evidence, use explicit source-backed claim connections from `../research-orchestrator/references/contracts.md`. Record relationship rationale and basis alignment; never infer causation from a graph link.
 
@@ -30,7 +52,7 @@ Use this language table as hints for selecting reference material:
 |-----------------|----------|-----------|
 | "research", "investigate", "evaluate", "compare", "look into", "what's better X or Y" | **General Research** | Phases 1-6 below |
 | "snowball", "expand from this idea/tip/source", "find similar helpful content" | **Seeded Snowball Overlay** | `references/seeded-snowball.md`; validate the premise before expanding |
-| "earnings analysis", "compare quarterly results", "why did margin change", "scenario analysis", "themes across interviews", "update previous research", "expert interview questions" | **Select a practical approach** | `references/approach-selection.md`; match outcome and evidence, then validate `approaches` |
+| "earnings analysis", "compare quarterly results", "why did margin change", "scenario analysis", "themes across interviews", "update previous research", "expert interview questions" | **Practical approach candidates** | Read the selection guide only when `approach_selection_required` is true |
 | "optimize this prompt/question", "make this research-ready", vague or multi-part request, voice transcript | **Query Optimization** | `references/query-optimization.md` · `/research:optimize` |
 | "margin", "cost of sales", "COGS", "gross/operating margin", "EBITDA", "working capital", "unit economics", "cost bucket", "P&L", "financial model input", "comparable companies", "filings", "10-K", "earnings call" | **Financial Research** | `financial-research` skill |
 | "section contracts", "query ledger", "source register", "claim register", "reconcile sources", multi-section deep run | **Deep Research Orchestration** | `references/deep-orchestration.md` |
@@ -39,20 +61,16 @@ Use this language table as hints for selecting reference material:
 | "index credible sources", "source intake", "parser routing", "deep research architecture", "mixed files", "parse quality", "search/fetch evidence" | **Deep Research Architecture Overlay** | `references/deep-research-architecture.md` |
 | "ingest into project wiki", "active project wiki", "project memory ingestion", "preserve chronology", "evolving themes", "contradictions over time" | **Active Project Ingestion Overlay** | `references/active-project-ingestion.md` |
 | "synthesize", "summarize findings", "executive summary", "what should we do", "combine findings" | **Executive/Authorial Synthesis** | `references/synthesis.md` |
-| "calculate", "quantitative", "analyze this CSV", "database", "SQL", "table", "schema", "metrics", "what does the data show" | **Quantitative / Database Analysis** | `references/quantitative-analysis.md` |
+| "calculate", "compute", "analyze this CSV", "profile supplied data", "what does the data show" | **Quantitative / Database Analysis** | `references/quantitative-analysis.md` |
 | "save research", "add to research library", "record this" | **Persist existing findings** | `references/persistence.md` |
 
 **When ambiguous:** Use available context and state a tentative route. Ask only when missing input changes the method or a consequential constraint. If they say "just research it," use General Research.
 
 ## Depth Detection
 
-Before sourcing, classify the request as `light`, `standard`, or `deep`:
-
-```bash
-python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/research.py" depth "<user request>"
-```
-
-Use the classifier as a transparent pre-flight, not as a hidden override. If the user explicitly asks for "quick", "light", "deep", "thorough", or "comprehensive", honor that language.
+Use the validated route's `depth`; do not call `depth` separately inside the
+full flow. Explicit quick/light or deep/thorough instructions take precedence
+over hints. The standalone `depth` command remains available for inspection.
 
 | Depth | Use when | Source budget | Persistence |
 |-------|----------|---------------|-------------|
@@ -72,7 +90,7 @@ Depth controls effort, not quality. Even light research must be accurate, cite e
 **Sequential workflow:** For thorough research on a topic, the full pipeline is:
 
 ```text
-optimize -> depth -> plan -> research -> reconcile -> synthesize -> persist
+optimize -> route -> plan -> research -> reconcile -> synthesize -> persist
 ```
 
 1. **Optimize** (Phase 1) — decision card, meta-questions, MECE sub-question groups, section contracts
@@ -93,15 +111,6 @@ All workflows use the **two-dimensional credibility framework** from `references
 - **Dimension 1 — Source Quality:** T1-T4 tiers (aligned with CLAUDE.md), each assignment requires brief rationale. For automated scoring, see `references/source_scoring.md`.
 - **Dimension 2 — Claim Corroboration:** PRIMARY, SUPPORTED, SINGLE-SOURCE, CONTESTED, SPECULATIVE, CORRECTED
 - **Independence test** required for all SUPPORTED claims
-
-Quick reference:
-
-| Tier | Sources | Trust |
-|------|---------|-------|
-| T1 | Official docs, research labs, peer-reviewed, standards | Cite directly |
-| T2 | Well-cited papers (>50), recognized experts, official eng blogs | Cite with context |
-| T3 | IEEE, ACM, reputable industry blogs, conference talks | Cross-ref T1/T2 |
-| T4 | Forums, SO, personal blogs, SEO content | Leads only; verify up |
 
 Full framework with anti-patterns: `references/credibility.md`
 Deterministic scoring pipeline: `references/source_scoring.md`
@@ -308,7 +317,7 @@ Always include:
 
 ### Phase 6: Persist
 
-**When to run:** Honor explicit no-save or save settings in the route first. Otherwise use the depth classifier. Persist deep research by default, persist standard research when it produces a report-sized or reusable result, and skip light research unless the user asks to archive it.
+**When to run:** Honor explicit no-save or save settings in the route first. Otherwise use the validated route's depth. Persist deep research by default, persist standard research when it produces a report-sized or reusable result, and skip light research unless the user asks to archive it.
 
 **See `references/persistence.md` for the full contract.** Summary:
 
@@ -352,7 +361,7 @@ Always include:
 ## Additional Resources
 
 For detailed methodology and output formats, consult:
-- **`references/approach-selection.md`** — Select and combine practical research approaches from evidence needs, with exclusions, required inputs, and completion rules
+- **`references/approach-selection.md`** — Read only when `approach_selection_required` is true; select practical approaches from evidence needs
 - **`references/query-optimization.md`** — Phase 1 contract: input registers, decision card, meta-questions, MECE groups, section contracts, Q0-Q4 levels, 0-24 readiness score
 - **`references/deep-orchestration.md`** — Section contracts in execution, query ledger, source and claim registers, reconcile step, cross-section synthesis, completion rules
 - **`references/seeded-snowball.md`** — Expand a seed idea through explicit conceptual/citation relationships with premise validation, independent support, relevance boundaries, and stopping rules
