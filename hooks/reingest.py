@@ -18,13 +18,14 @@ def edited_paths(payload):
         return []
     data = payload.get("tool_input") or {}
     tool = payload.get("tool_name", payload.get("tool"))
-    if isinstance(data, str) and tool == "apply_patch":
+    is_patch = isinstance(tool, str) and tool.rsplit(".", 1)[-1] == "apply_patch"
+    if isinstance(data, str) and is_patch:
         data = {"input": data}
     if not isinstance(data, dict):
         return []
     paths = [data.get("file_path"), data.get("path")]
-    if tool == "apply_patch":
-        command = data.get("command", data.get("input", ""))
+    if is_patch:
+        command = data.get("command") or data.get("input") or data.get("patch")
         if isinstance(command, str):
             paths.extend(re.findall(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", command, re.M))
     return list(dict.fromkeys(p for p in paths if isinstance(p, str) and p and "\n" not in p and "\r" not in p))

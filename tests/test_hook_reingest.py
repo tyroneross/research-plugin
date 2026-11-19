@@ -41,8 +41,9 @@ def test_invalid_payload_is_ignored():
 
 def test_native_patch_string_and_arguments_are_supported():
     patch_text = '*** Begin Patch\n*** Update File: topics/topic/a.md\n*** End Patch'
-    assert hook.edited_paths({'tool_name': 'apply_patch', 'tool_input': patch_text}) == ['topics/topic/a.md']
-    assert hook.edited_paths({'tool_name': 'apply_patch', 'tool_input': {'input': patch_text}}) == ['topics/topic/a.md']
+    for tool in ('apply_patch', 'functions.apply_patch'):
+        for data in (patch_text, {'command': patch_text}, {'input': patch_text}, {'patch': patch_text}):
+            assert hook.edited_paths({'tool_name': tool, 'tool_input': data}) == ['topics/topic/a.md']
 
 
 def test_corrupt_queue_record_cannot_block_valid_work(tmp_path):
