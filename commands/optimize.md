@@ -10,7 +10,9 @@ Host-neutral: any tool reference means the **host search tool**, **host fetch to
 
 Load `skills/research/references/query-optimization.md` from this plugin and follow it. Summary of the required output:
 
-First, classify depth to choose an optimization level:
+Reuse an existing route receipt's depth to choose the optimization level. Do not
+call `depth` again inside the full research flow. Only for standalone optimization
+without a route receipt, inspect depth:
 
 ```bash
 python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/research.py" depth "$ARGUMENTS"

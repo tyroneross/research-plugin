@@ -1,5 +1,7 @@
 # Select the research approach from the evidence job
 
+Read this selection guide only when the route reports `approach_selection_required: true`.
+
 Before sourcing, identify what the answer must establish and what inputs exist.
 Choose the smallest approach that can establish that answer. Topic labels such
 as “financial” or “engineering” select relevant controls, not an analytical
@@ -14,8 +16,8 @@ method. A definition can remain a direct lookup even when the topic is earnings.
 3. Record one sentence explaining why the chosen approach fits the evidence
    job, which close alternative was rejected, and any missing inputs. Do this
    in the decision card; the CLI does not judge the quality of the rationale.
-4. Validate the host's contract with `research.py route --request-file`.
-   Inspect `approach_contracts` for inputs and completion rules. Obtain missing
+4. Validate the changed contract inline through the research skill's routing procedure.
+   Inspect the selected references, or use `--verbose` for inputs and completion rules. Obtain missing
    inputs, narrow the answer, or mark a gap before dependent execution.
 5. Re-route when evidence changes the job. Preserve the earlier selection and
    reason. An expansion from one approach to another never expands permission.
@@ -92,25 +94,9 @@ setting remains a blocker, not permission to estimate mentally. If numbers or
 models are unavailable, deliver an assumption/measurement plan with gaps. Label
 computed scenarios as conditional outcomes, not probabilities or predictions.
 
-## Thematic synthesis
-
-Extract from each source before grouping across sources. Derive themes from
-case-linked excerpts; record supporting sources, dissent, exceptions, irrelevant
-sources and unresolved coverage. Match claim strength to source independence.
-Mentions and repeated derivative reports do not establish consensus. Add
-`methods: ["qualitative"]` when actual coding or qualitative analysis is needed;
-ordinary source-faithful synthesis need not pretend to be a formal study.
-Use the existing collection/synthesis references rather than a second pipeline.
-
-## Expert interview
-
-Map each unresolved question to the expert's role, tenure, geography and direct
-visibility. Prioritize neutral questions, one ask each, before showing a proposed
-answer or range. Define units, period and denominator for quantitative probes.
-Separate firsthand experience, estimates and hearsay; preserve attributable
-excerpts and limitations. Reconcile testimony against documentary evidence and
-other independent sources. A question guide is only a plan until an authorized
-interview actually happens. This selection never authorizes outreach or sending.
+Execution guidance for [thematic synthesis](approach-execution.md#thematic-synthesis)
+and [expert interviews](approach-execution.md#expert-interview) lives separately
+so an explicit selection does not load this selection guide again.
 
 ## Combining approaches
 

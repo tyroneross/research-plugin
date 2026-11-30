@@ -4,14 +4,9 @@ Deterministic, persisted tier assignment for every source URL. Same domain → s
 
 ## Tier definitions
 
-Extends the T1–T4 framework in `credibility.md`:
-
-| Tier | Examples | Auto-assignment signal |
-|---|---|---|
-| T1 | arxiv.org, official framework docs, WP:RSP "generally reliable", `.gov`/`.edu` research institutions, `github.com/<official-org>` | Seeded + deterministic rules |
-| T2 | anthropic.com, openai.com, deepmind.com research, recognized eng blogs, well-cited papers | Seeded eng-blog allowlist |
-| T3 | IEEE, ACM proceedings, reputable industry blogs, conference recordings | Rule-based partial matches |
-| T4 | Reddit, Stack Overflow, Medium, Dev.to, Substack, personal blogs, SEO content, Iffy Index domains | Iffy CSV + social-media rules |
+Use the single [T1-T4 tier table in credibility.md](credibility.md#dimension-1-source-quality)
+for definitions, examples and claim-specific rationale. The deterministic rules
+below assign cached defaults; review them against that framework for the claim.
 
 ## Lookup pipeline
 

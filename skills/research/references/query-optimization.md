@@ -99,7 +99,7 @@ Apply the lowest level that makes the request claim-safe. Over-optimizing a simp
 
 Selection rules:
 
-1. Start from the depth classifier (`research.py depth`). `light` → Q0–Q1, `standard` → Q2–Q3, `deep` → Q4.
+1. Start from the validated route's depth. Only standalone optimization without a route receipt uses `research.py depth`. `light` → Q0–Q1, `standard` → Q2–Q3, `deep` → Q4.
 2. Raise one level if the request contains more than one decision, a quantitative claim that would enter a model, or a term with a contested definition.
 3. Raise to Q4 for any financial or operating-model question — see `../../financial-research/references/financial-controls.md`.
 4. Never lower a level the user explicitly asked for.

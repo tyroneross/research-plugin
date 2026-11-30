@@ -16,11 +16,12 @@ Host-neutral: "host search tool", "host fetch tool", and "host file-read tool" m
 python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/research.py" <subcommand>
 ```
 
-This skill is an overlay on the `research` skill, not a replacement. Run `/research:optimize` at level Q4 first, then the general research phases, with the controls below binding at every step. Full detail: `references/financial-controls.md`. Deliverable shape: `references/evidence-package-template.md`.
+This skill is an overlay on the `research` skill. Reuse its route receipt and apply Phase 1 query optimization at level Q4, then follow the general phases with these controls. Reuse any completed decision card and section contracts; do not invoke `/research:optimize` or a separate depth check again during the full flow. Full detail: `references/financial-controls.md`. Deliverable shape: `references/evidence-package-template.md`.
 
 Choose `earnings_analysis`, `financial_mechanisms`, or `scenario_analysis` when
-their evidence job matches the request, following
-`../research/references/approach-selection.md`. Do not infer a method from a
+their evidence job matches the request. Read
+`../research/references/approach-selection.md` only when the route reports
+`approach_selection_required: true`; otherwise use the selected execution references. Do not infer a method from a
 financial topic alone. Keep basis controls for all financial work, and use the
 full earnings pack only when that deliverable is requested.
 

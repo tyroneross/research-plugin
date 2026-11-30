@@ -12,6 +12,9 @@ import sys
 import time
 import uuid
 
+# One initial attempt plus two retries for transient child-process failures.
+MAX_ATTEMPTS = 3
+
 
 def edited_paths(payload):
     if not isinstance(payload, dict):
@@ -59,7 +62,7 @@ def reingest(payload, *, runner=subprocess.run, flush=False):
         temporary.replace(queue / 'status')
     deadline = time.monotonic() + 12
     attempts_left = 32
-    needs_attention = any(queue.glob('*.invalid')) or any(queue.glob('*.missing'))
+    needs_attention = any(queue.glob('*.invalid')) or any(queue.glob('*.missing')) or any(queue.glob('*.failed'))
     script = Path(__file__).resolve().parent.parent / "research.py"
     with (queue / "writer.lock").open("a") as lock:
         while True:
@@ -103,6 +106,10 @@ def reingest(payload, *, runner=subprocess.run, flush=False):
                     item.replace(item.with_suffix('.invalid'))
                     needs_attention = True
                     continue
+                if attempts >= MAX_ATTEMPTS:
+                    item.replace(item.with_suffix('.failed'))
+                    needs_attention = True
+                    continue
                 if not path.is_file():
                     item.replace(item.with_suffix('.missing'))
                     needs_attention = True
@@ -120,8 +127,7 @@ def reingest(payload, *, runner=subprocess.run, flush=False):
             if time.monotonic() >= deadline:
                 status('deadline')
                 return
-            commands = [[sys.executable, str(script), "save", "--file", p, "--skip-symlink", "--no-index",
-                         "--actor-type", "host-hook", "--actor-id", "post-write-reingest"] for p in paths]
+            commands = [[sys.executable, str(script), "reindex-entry", "--file", p] for p in paths]
             saved = set()
             try:
                 for path, command in zip(paths, commands):
@@ -166,8 +172,13 @@ def reingest(payload, *, runner=subprocess.run, flush=False):
             for item in batch:
                 if queued_paths[item] in saved:
                     item.unlink(missing_ok=True)
+            for path in set(paths) - saved:
+                for item, record in by_path[path]:
+                    if record.get("attempts", 0) + 1 >= MAX_ATTEMPTS:
+                        item.replace(item.with_suffix(".failed"))
+                        needs_attention = True
             if len(saved) != len(paths):
-                status('command_failed')
+                status('needs_attention' if needs_attention else 'command_failed')
                 return
             if attempts_left == 0:
                 status('batch_pending' if any(queue.glob('*.json')) else ('needs_attention' if needs_attention else 'complete'))

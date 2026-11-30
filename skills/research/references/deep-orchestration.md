@@ -20,7 +20,7 @@ Reconcile is a distinct step, not a synthesis sub-task. Merging them is how cont
 
 ## Depth vocabulary
 
-This plugin's canonical depths are **light / standard / deep**, set by `research.py depth`. The work-machine fork uses quick / balanced / deep; treat those as aliases.
+This plugin's canonical depths are **light / standard / deep**, taken from the existing `research.py route` receipt; do not run a separate depth check inside the full flow. The work-machine fork uses quick / balanced / deep; treat those as aliases.
 
 | Canonical | Alias | Source budget | Section contracts | Registers |
 |---|---|---|---|---|
