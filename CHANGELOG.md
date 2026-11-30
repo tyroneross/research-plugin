@@ -1,5 +1,16 @@
 # Changelog
 
+How to read this file (humans and agents): newest entries first. Each dated entry names the date, Git branch and commits, what changed, why, the files touched and how it was verified. Sections titled "Unreleased" below predate dated entries and are kept as written. Before changing this plugin, read the newest entries; after changing it, add one.
+
+## 2026-11-26 — Hook reindexing is batched and keeps failed work
+
+- Branch: `studio/research-hook-queue-fixes` (pull request to `main`)
+- Commits: `7f111d6` (2026-11-01), `ee09a61` (2026-11-01)
+- What changed: the post-write hook now queues edited entries to `<index-root>/.hook-reingest/` and a single writer rebuilds the index once per batch, instead of rebuilding on every write. Records that fail validation are kept as `*.invalid` or `*.missing` instead of being dropped, and valid entries are no longer blocked by a bad one. Saves reject slug paths and symlinks that escape the topic tree. `doctor` compares disk and index by identity, not by count.
+- Why: back-to-back writes triggered overlapping rebuilds, and one failed batch could lose or block other work.
+- Files: `hooks/hooks.json`, `hooks/post-write-reingest.sh`, `hooks/reingest.py` (new), `research.py`, `tests/test_audit_trail.py`, `tests/test_hook_reingest.py` (new), `README.md`
+- Verified: `pytest tests` — 181 passed (2026-11-26, Mac Studio).
+
 ## Unreleased
 
 - Add explicit research-approach selection contracts and tentative discovery hints, with host decision rules, input/completion criteria, exclusions and regression coverage for financial, earnings, snowball and other research jobs.

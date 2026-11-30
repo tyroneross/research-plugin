@@ -195,6 +195,7 @@ Index root:
 - `<index-root>/calculation-receipts/` — append-only deterministic quantitative receipts
 - `<index-root>/runs/` — vendor-neutral run contracts and worker packets
 - `<index-root>/telemetry/hook-events.jsonl` — bounded local hook status records
+- `<index-root>/.hook-reingest/` — queue of edited entries waiting for reindexing. One writer rebuilds the index once per batch. A record that fails validation is kept as `*.invalid` (or `*.missing` if its file is gone) instead of being dropped, and `status` holds the latest result (`complete`, `batch_pending`, `needs_attention`, `busy`, `deadline`, `command_failed`)
 - `<index-root>/.extract-cache/` — Omniparse extract cache
 
 ## Per-project research
