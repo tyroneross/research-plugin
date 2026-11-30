@@ -2,6 +2,13 @@
 
 How to read this file (humans and agents): newest entries first. Each dated entry names the date, Git branch and commits, what changed, why, the files touched and how it was verified. Sections titled "Unreleased" below predate dated entries and are kept as written. Before changing this plugin, read the newest entries; after changing it, add one.
 
+## [0.6.2](https://github.com/tyroneross/research-plugin/compare/research-plugin-v0.6.1...research-plugin-v0.6.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **hooks:** coalesce research indexing and retain failed batches ([7f111d6](https://github.com/tyroneross/research-plugin/commit/7f111d66f284d890994950a583e0c989d16e18e7))
+
 ## 2026-11-26 — Hook reindexing is batched and keeps failed work
 
 - Branch: `studio/research-hook-queue-fixes` (pull request to `main`)
