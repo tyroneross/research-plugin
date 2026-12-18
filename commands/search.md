@@ -1,6 +1,6 @@
 ---
 description: Search the research library with safe FTS5/BM25 ranking and snippets
-argument-hint: <query> [--tag X] [--topic Y] [--project Z] [--entries-only] [--compact] [--context TEXT] [--timeline] [--repos-root DIR] [--semantic | --recall | --any-term | --fts-query] [--workflow collection|synthesis|general] [-n 20]
+argument-hint: <query> [--tag X] [--topic Y] [--project Z] [--entries-only] [--compact] [--context TEXT] [--timeline] [--repos-root DIR] [--evidence | --semantic | --recall | --any-term | --fts-query] [--workflow collection|synthesis|general] [-n 20]
 allowed-tools: Bash
 ---
 
@@ -9,6 +9,14 @@ Search the research library. BM25-ranked across title, TL;DR, Notes, and Raw for
 ```bash
 python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/research.py" search $ARGUMENTS
 ```
+
+For questions that depend on the evidence source, try `--evidence -n 3`.
+Pass only in-scope inputs via `--repos-root DIR`, `--history-file PATH`
+or `--runtime-file PATH`. Inspect `--json` for the selected routes, missing
+sources and results. In this mode compact note rows show only type and slug.
+Check routing against the request. A usage question requires measured records.
+If a required source is missing, state the gap. A history match is a pointer
+to a user request. A local branch comparison uses cached refs.
 
 Default mode treats the query as plain text and safely quotes tokens before sending them to FTS5, so terms like `research-plugin` work without special escaping. Results include highlighted snippets.
 

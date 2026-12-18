@@ -2064,6 +2064,9 @@ def _semantic_rows(conn, args, lexical):
         ranked = sem.rank(docs, scores, exact, args.n, _recall_core(args.query))
         if not ranked and not lexical:
             ranked = search_intent.rank(docs, scores, exact, args.n, args.query)
+    if getattr(args, "evidence", False) and not args.timeline:
+        from scripts.evidence_router import rank_notes
+        ranked = rank_notes(docs, scores, exact, query, args.n, ranked)
     for similarity, key in ranked:
         kind, identifier = key
         if key in exact:
@@ -2096,6 +2099,24 @@ def _semantic_rows(conn, args, lexical):
 def cmd_search(args: argparse.Namespace) -> int:
     semantic = getattr(args, 'semantic', False)
     root = getattr(args, "repos_root", None)
+    routed = getattr(args, "evidence", False)
+    if not routed and (getattr(args, "runtime_file", None) or getattr(args, "history_file", None)):
+        print("Explicit history and runtime files require --evidence", file=sys.stderr)
+        return 2
+    if routed:
+        from scripts import evidence_router
+        if args.n < 1 or not args.query.strip():
+            print("Provide a question and a positive result limit", file=sys.stderr)
+            return 2
+        # Quoted constraints and library filters must never escape their scope.
+        scoped = ('"' in args.query or args.entries_only or args.project or args.tag
+                  or args.topic or args.status or args.workflow or args.timeline)
+        args.routes, args.leads, args.gaps = ((["notes"], [], []) if scoped
+                                              else evidence_router.collect(args))
+        semantic = True
+        root = None
+        if "notes" not in args.routes:
+            return _print_search(args, [])
     if not semantic and (root or getattr(args, "timeline", False) or getattr(args, "context", None)):
         print("Context, timeline and repository discovery require --semantic", file=sys.stderr)
         return 2
@@ -2168,6 +2189,21 @@ def cmd_search(args: argparse.Namespace) -> int:
 
 
 def _print_search(args, rows):
+    if getattr(args, "evidence", False):
+        for row in rows:
+            row["source"] = "notes"
+        leads = args.leads
+        rows = (leads[:1] + rows + leads[1:])[:args.n]
+        if args.json:
+            print(json.dumps({"routes": args.routes, "missing": args.gaps,
+                              "results": rows}, ensure_ascii=False, default=str))
+            return 0
+        if args.gaps:
+            from scripts.evidence_router import gap_label
+            print("Evidence needed: " + ", ".join(gap_label(s, args.query) for s in args.gaps))
+            if not rows:
+                return 0
+
     def search_label(row):
         if "note_date" in row:
             return f"note {row['note_date']} · {row['evidence_hint']}"
@@ -2175,7 +2211,10 @@ def _print_search(args, rows):
 
     if getattr(args, 'compact', False):
         for r in rows:
-            print(f"{search_label(r)}\t{r['slug']}\t{' '.join((r['title'] or '').split())}")
+            if getattr(args, "evidence", False) and r["kind"] == "entry" and "note_date" not in r:
+                print(f"note\t{r['slug']}")
+            else:
+                print(f"{search_label(r)}\t{r['slug']}\t{' '.join((r['title'] or '').split())}")
     elif args.json:
         print(json.dumps([dict(r) for r in rows], indent=2, default=str))
     else:
@@ -2184,7 +2223,16 @@ def _print_search(args, rows):
             return 0
         for r in rows:
             if r["kind"] == "repository":
-                print(f"  [{r['evidence_type']}] {r['path']} · {r['section']} · {r['snippet']}")
+                title = f" · {r['title']}" if r.get("source") == "git" else ""
+                print(f"  [{r['evidence_type']}] {r['path']} · {r['section']}{title} · {r['snippet']}")
+                continue
+            if getattr(args, "evidence", False) and "note_date" not in r:
+                preview = " ".join((r.get("snippet") or "").split())
+                if len(preview) > 180:
+                    preview = preview[:180].rsplit(" ", 1)[0] + " …"
+                section = r.get("section") or "metadata"
+                print(f"  [{r['confidence']}] {r['title']} · {r['path']}")
+                print(f"     {section} · preview · {preview}")
                 continue
             confidence = r["confidence"] if r["kind"] == "entry" else "linked"
             if "note_date" in r:
@@ -8640,6 +8688,9 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--context", help="Prior turn or project context for a semantic follow-up")
     sp.add_argument("--timeline", action="store_true", help="Order relevant results by note creation date")
     sp.add_argument("--repos-root", type=Path, help="Include local repository evidence under this directory")
+    sp.add_argument("--runtime-file", type=Path, help="Explicit model receipt JSONL for --evidence")
+    sp.add_argument("--history-file", type=Path, help="Explicit user prompt JSONL for --evidence")
+    mode.add_argument("--evidence", action="store_true", help="Select local evidence sources by question")
     mode.add_argument("--semantic", action="store_true", help="Local hybrid retrieval with strict quoted phrases")
     mode.add_argument("--recall", action="store_true", help="Strip common question prefixes and require every remaining term")
     mode.add_argument("--any-term", action="store_true", help="Match any plain term or quoted phrase")

@@ -35,6 +35,14 @@ def _near(word, name):
     return a[i + 1:] == b[i + 1:] or a[i:i+2][::-1] + a[i+2:] == b[i:]
 
 
+def named_project(query, label):
+    """Avoid treating generic words in project names as a project request."""
+    names = _terms(label)
+    query_terms = _terms(query)
+    generic = set("ai agent agents app assistant project tools plugin code server local memory search development skills research build claude codex github model".split())
+    return bool(names and (names <= query_terms or (names & query_terms) - generic))
+
+
 def _projects(root):
     if (root / ".git").exists():
         yield root
@@ -85,7 +93,7 @@ def _row(root, path, kind, snippet, line=None):
                 path=str(path), section=section, snippet=snippet, evidence_type=kind)
 
 
-def discover(query: str, root: Path, limit: int) -> list[dict]:
+def discover(query: str, root: Path, limit: int, *, strict=False) -> list[dict]:
     """Return local evidence leads. Approximate aliases and filename matches need verification."""
     root = root.expanduser().resolve()
     if limit <= 0 or not root.is_dir():
@@ -99,7 +107,7 @@ def discover(query: str, root: Path, limit: int) -> list[dict]:
         names = _terms(label)
         shared = names & words
         near = any(_near(w, n) for w in words for n in names) if not shared else False
-        if shared or near or root == repo:
+        if (shared and (not strict or named_project(query, label))) or (near and (not strict or len(names) == 1)) or root == repo:
             position = min((query.lower().find(n) for n in shared), default=len(query))
             projects.append((position, -len(shared), repo, near))
         if aliases:

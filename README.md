@@ -33,6 +33,23 @@ Semantic search is optional. It uses NumPy, tokenizers, mlx-embeddings and an ex
 
 A verbatim match for six or more words returns the matching passages immediately. Otherwise the first semantic lookup builds a private, disposable `semantic.npz` in the research index directory. Each subsequent CLI process reloads the model but reuses unchanged vectors. Only the title and beginning of the summary or first available text field fit the 128-token input window. Search full text separately for details buried in long notes. Semantic ranking can displace lexical hits. Similarity measures subject proximity and cannot establish support for a claim.
 
+### Choose evidence for a question
+
+```bash
+python3 research.py search --evidence -n 3 --repos-root ~/dev/git-folder "Which repos have no remote?"
+python3 research.py search --evidence -n 3 --history-file ~/.claude/history.jsonl "What did I ask about wiki indexing?"
+python3 research.py search --evidence -n 3 --runtime-file ./receipts.jsonl "How many model receipts?"
+```
+
+`--evidence` is opt-in. Question wording selects a primary source and, where useful, supporting research notes. Local data outside the library requires explicit paths. Omitted, unreadable or insufficient inputs produce evidence gaps. External checks go back to the host. The command never fetches from remote repositories or web services. Quoted phrases, library filters and explicit timelines scope the search to notes.
+
+- **Git** reads local HEAD, configured remotes, cached main divergence and recent commit subjects. The scan checks up to 96 primary checkouts for inventory, or four matching projects and 60 commits each, within three seconds. Missing remotes do not prove a project was never published.
+- **History** accepts Codex or Claude user history JSONL. Matches provide line numbers, not prompt bodies or proof of execution.
+- **Runtime** counts supported model receipts in one JSONL file. Use `observed_model` or `provider_observed_model` and optional `receipt_id`. A selection match rate needs `requested_model` or `selected_model` paired with an observed ID. Exact ID matches are counted among observed pairs only. Verify the file's time range, project and coverage independently. These inputs are limited to 16 MiB and 40,000 lines. Malformed records and lines over 64 KiB are skipped.
+- **Research** uses semantic search with title and summary term weights. The default view shows paths and short previews. Compact mode uses note slugs for follow-up. Use `--json` for the full `routes`, `missing` and `results` object. Each result includes its source.
+
+Treat the selected route as a suggestion. Verify that it fits the question, inspect the original records and report unresolved evidence. A note, filename or commit subject cannot establish current runtime behavior.
+
 ### Follow a question across notes and projects
 
 ```bash

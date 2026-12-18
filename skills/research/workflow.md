@@ -373,6 +373,10 @@ and source locator together. Distinguish observation, interpretation and
 recommendation. Preserve corrections without presenting obsolete findings as
 current. Check the saved entry by searching for a distinctive phrase and
 opening the hit. A matching title or duplicated synthesis is insufficient.
+For mixed evidence questions use `search --evidence -n 3 --json`. Supply
+only authorized local inputs with `--repos-root`, `--runtime-file` or
+`--history-file`. Review the chosen routes and missing evidence. Check live
+claims against observations. Fetch public sources through the host when needed.
 Keep long requests intact. Use `--context` for the prior subject of a follow-up.
 For historical use, run semantic search with `--timeline` and verify proposal,
 trial and deployment dates separately. For cross-project reuse or aliases,
