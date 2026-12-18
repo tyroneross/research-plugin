@@ -1943,9 +1943,9 @@ def _show_passage(row: dict) -> None:
     row["snippet"] = text.replace("\x01", "[").replace("\x02", "]")
 
 
-def _search_entries(conn: sqlite3.Connection, args: argparse.Namespace, fts_query: str) -> list[dict]:
-    where_clauses = ["entries_fts MATCH ?"]
-    params: list[Any] = [fts_query]
+def _entry_filters(args):
+    where_clauses = []
+    params = []
     for column, value in (("tags", args.tag), ("topics", args.topic), ("projects", args.project)):
         if value:
             where_clauses.append(f"EXISTS (SELECT 1 FROM json_each(entries.{column}) WHERE value = ?)")
@@ -1957,9 +1957,16 @@ def _search_entries(conn: sqlite3.Connection, args: argparse.Namespace, fts_quer
         where_clauses.append("entries.status = ?")
         params.append(args.status)
 
+    return where_clauses, params
+
+
+def _search_entries(conn: sqlite3.Connection, args: argparse.Namespace, fts_query: str) -> list[dict]:
+    where_clauses, params = _entry_filters(args)
+    where_clauses.append("entries_fts MATCH ?")
+    params.append(fts_query)
     sql = f"""
         SELECT 'entry' AS kind,
-               entries.slug,
+               entries.slug, entries.id AS _id,
                entries.title,
                entries.path,
                entries.reviewed,
@@ -1996,7 +2003,7 @@ def _search_linked_files(conn: sqlite3.Connection, args: argparse.Namespace, fts
 
     sql = f"""
         SELECT 'linked' AS kind,
-               linked_files.project || '/' || linked_files.relpath AS slug,
+               linked_files.project || '/' || linked_files.relpath AS slug, linked_files.id AS _id,
                linked_files.title,
                linked_files.source_path AS path,
                linked_files.mtime AS reviewed,
@@ -2016,29 +2023,98 @@ def _search_linked_files(conn: sqlite3.Connection, args: argparse.Namespace, fts
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
+def _semantic_rows(conn, args, lexical):
+    from scripts import semantic_search as sem
+    docs = sem.documents(conn)
+    if not docs:
+        return []
+    filters, params = _entry_filters(args)
+    allowed = None
+    if filters:
+        allowed = {r[0] for r in conn.execute("SELECT id FROM entries WHERE " +
+                                              " AND ".join(filters), params)}
+    links = None
+    if args.entries_only or args.tag or args.topic or args.status or args.workflow:
+        links = set()
+    elif args.project:
+        links = {r[0] for r in conn.execute("SELECT id FROM linked_files WHERE project=?", (args.project,))}
+    try:
+        encoder = sem.Encoder()
+    except Exception as exc:
+        # Native MLX and tokenizer loaders also raise backend-specific exceptions.
+        raise RuntimeError(f"cannot load local mxbai model ({exc})") from exc
+    matrix = sem.vectors(encoder, docs, INDEX_DIR / 'semantic.npz')
+    scores = matrix @ encoder.queries([args.query])[0]
+    exact = {(r["kind"], r["_id"]): r for r in lexical}
+    for i, doc in enumerate(docs):
+        scope = allowed if doc[0] == 'entry' else links
+        if scope is not None and doc[1] not in scope:
+            scores[i] = -1
+    results = []
+    for similarity, key in sem.rank(docs, scores, exact, args.n):
+        kind, identifier = key
+        if key in exact:
+            row = exact[key]
+        elif kind == 'entry':
+            row = dict(conn.execute("""
+                SELECT slug,title,path,reviewed,workflow,status,confidence,corroboration,projects,
+                       NULL AS relpath, CASE WHEN nullif(tldr,'') IS NOT NULL THEN 'tldr'
+                       WHEN nullif(notes,'') IS NOT NULL THEN 'notes' ELSE 'raw' END AS section,
+                       substr(coalesce(nullif(tldr,''),nullif(notes,''),raw),1,768) AS snippet
+                FROM entries WHERE id=?""", (identifier,)).fetchone())
+            projects = row["projects"] = json.loads(row["projects"] or "[]")
+            row["project"] = args.project or (projects[0] if len(projects) == 1 else None)
+        else:
+            row = dict(conn.execute("""
+                SELECT project || '/' || relpath AS slug, title,source_path AS path,mtime AS reviewed,
+                       project,relpath,'linked' AS confidence,0 AS corroboration,
+                       CASE WHEN nullif(summary,'') IS NOT NULL THEN 'summary' ELSE 'body' END AS section,
+                       substr(coalesce(nullif(summary,''),body),1,768) AS snippet
+                FROM linked_files WHERE id=?""", (identifier,)).fetchone())
+        if key not in exact:
+            text = row["snippet"] or ""
+            row.update(kind=kind, passage_match=False, score=None,
+                       snippet=text if len(text) < 300 else text[:299].rsplit(' ',1)[0] + ' …')
+        row.update(similarity=round(similarity, 4), match="hybrid" if key in exact else "semantic")
+        results.append(row)
+    return results
+
+
 def cmd_search(args: argparse.Namespace) -> int:
     ensure_db()
     conn = db_connect()
+    semantic = getattr(args, 'semantic', False)
     fts_query = args.query if args.fts_query else _plain_fts_query(args.query, any_term=getattr(args, "any_term", False))
-    if getattr(args, "recall", False):
+    if getattr(args, "recall", False) or semantic:
         fts_query = _recall_query(args.query)
     if not fts_query:
         print("ERROR: empty search query", file=sys.stderr)
         conn.close()
         return 2
     try:
+        conn.execute("BEGIN")
         rows = _search_entries(conn, args, fts_query)
         rows.extend(_search_linked_files(conn, args, fts_query))
         rows.sort(key=lambda r: r["score"])
         rows = rows[: args.n]
         for row in rows:
             _show_passage(row)
+        if semantic and '"' not in args.query:
+            try:
+                rows = _semantic_rows(conn, args, rows) or rows
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                print(f"Semantic search unavailable, returning lexical matches: {exc}", file=sys.stderr)
+        for row in rows:
+            row.pop("_id", None)
     except sqlite3.OperationalError as e:
         print(f"Query error: {e}", file=sys.stderr)
         conn.close()
         return 2
     conn.close()
-    if args.json:
+    if getattr(args, 'compact', False):
+        for r in rows:
+            print(f"{r.get('match', 'lexical')}\t{r['slug']}\t{' '.join((r['title'] or '').split())}")
+    elif args.json:
         print(json.dumps([dict(r) for r in rows], indent=2, default=str))
     else:
         if not rows:
@@ -2051,6 +2127,8 @@ def cmd_search(args: argparse.Namespace) -> int:
             if r.get("snippet"):
                 kind = r.get("workflow") or r["kind"]
                 label = "excerpt" if r["passage_match"] else "metadata match, preview"
+                if r.get('match') == 'semantic':
+                    label = 'semantic preview'
                 print(f"     {kind} · {r['section']} · {label} · {r['snippet']}")
     return 0
 
@@ -8492,11 +8570,14 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--entries-only", action="store_true", help="Search only canonical saved entries, not linked external files")
     sp.add_argument("--workflow", choices=("general", "collection", "synthesis"), help="Limit to a saved entry workflow")
     mode = sp.add_mutually_exclusive_group()
+    mode.add_argument("--semantic", action="store_true", help="Local hybrid retrieval with strict quoted phrases")
     mode.add_argument("--recall", action="store_true", help="Strip common question prefixes and require every remaining term")
     mode.add_argument("--any-term", action="store_true", help="Match any plain term or quoted phrase")
     mode.add_argument("--fts-query", action="store_true", help="Treat query as raw FTS5 syntax instead of safe plain text")
     sp.add_argument("-n", type=int, default=20)
-    sp.add_argument("--json", action="store_true")
+    output = sp.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    output.add_argument("--compact", action="store_true", help="One match type, slug and title per line")
     sp.set_defaults(func=cmd_search)
 
     sp = sub.add_parser("route", help="Validate a research-method route; never executes research")

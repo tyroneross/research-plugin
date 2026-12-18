@@ -373,6 +373,9 @@ and source locator together. Distinguish observation, interpretation and
 recommendation. Preserve corrections without presenting obsolete findings as
 current. Check the saved entry by searching for a distinctive phrase and
 opening the hit. A matching title or duplicated synthesis is insufficient.
-Use `search --recall` for conversational questions, then try alternate terminology
+When the user remembers an idea in different words, try
+`search --semantic --compact -n 3` for a shortlist. Verify the source before
+using a result. For exact details or conversational keyword searches, use
+`search --recall`, then try alternate terminology
 if a relevant source is missing. Compare the passage with its original before
 using it. Keep retrieval excerpts short and include the path and section.

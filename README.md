@@ -21,6 +21,18 @@ For a coding agent working in this repository, use this handoff:
 
 To report a bug or request a feature: **`/research:submit-feedback`**.
 
+### Find a note when you remember the idea
+
+```bash
+python3 research.py search --semantic --compact -n 3 "where users look first"
+```
+
+Compact results show the match type, slug and title. Omit `--compact` to see paths and previews. Open the source before citing it. Default search still uses SQLite FTS5. Use quoted phrases for precise wording or `--recall` for a fast keyword search.
+
+Semantic search is optional. It uses NumPy, tokenizers, mlx-embeddings and an existing local MLX snapshot of `mlx-community/mxbai-embed-large-v1` on Apple silicon. It checks the local Hugging Face cache or a snapshot directory set in `RESEARCH_MXBAI_DIR`. It downloads no weights. If unavailable, it warns on stderr and uses lexical recall.
+
+The first search builds a private, disposable `semantic.npz` in the research index directory. Each subsequent CLI process reloads the model but reuses unchanged vectors. Only the title and beginning of the summary or first available text field fit the 128-token input window. Search full text separately for details buried in long notes. Semantic ranking can displace lexical hits. Similarity measures subject proximity and cannot establish support for a claim.
+
 ### Expand from an idea or expert tip
 
 ```text

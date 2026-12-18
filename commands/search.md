@@ -1,6 +1,6 @@
 ---
 description: Search the research library with safe FTS5/BM25 ranking and snippets
-argument-hint: <query> [--tag X] [--topic Y] [--project Z] [--entries-only] [--recall | --any-term | --fts-query] [--workflow collection|synthesis|general] [-n 20]
+argument-hint: <query> [--tag X] [--topic Y] [--project Z] [--entries-only] [--compact] [--semantic | --recall | --any-term | --fts-query] [--workflow collection|synthesis|general] [-n 20]
 allowed-tools: Bash
 ---
 
@@ -16,7 +16,14 @@ Plain search requires every term. Try `--any-term` to broaden discovery while ke
 
 Use `--fts-query` when you want raw FTS5 syntax: phrase `"chain of thought"`, boolean `cot AND reasoning`, prefix `agent*`, column filter `title: prompting`. Use `--entries-only` to exclude linked external files.
 
-Present the top results with kind, slug, title, confidence, reviewed date, and snippet. Offer to `cat` the most promising entry if the user wants the full content.
+For a remembered concept or paraphrase, try `--semantic --compact -n 3`.
+Return only match type, slug and title in compact mode. Semantic search ranks
+nearby local vectors and favors lexical hits inside the similarity window.
+Any quoted phrase keeps the whole query lexical. If the local MLX model is
+unavailable or no vectors qualify, results come from `--recall`. Use lexical
+search for exact identifiers and details deep in a document.
+
+In the standard view present the top results with kind, slug, title, confidence, reviewed date, and snippet. Offer to `cat` the most promising entry if the user wants the full content.
 
 For a natural-language question use `--recall` instead of plain mode. It removes
 common question openings and still requires all remaining terms. Preserve quoted
