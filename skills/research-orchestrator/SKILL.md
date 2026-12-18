@@ -46,6 +46,9 @@ python3 "$RESEARCH_PLUGIN_ROOT/research.py" run-init --contract run-contract.jso
 
 ### 2. Assign
 
+Before parallel collection, group overlapping requests with [source-plan](../research/references/source-plan.md).
+Use one owner per capture. Delegate only independent questions requiring judgment.
+
 Use the host's native agent mechanism when parallel work is authorized and available. Do not encode vendor or model names in the contract. Assign by capability and bounded section:
 
 - source discovery and primary evidence;

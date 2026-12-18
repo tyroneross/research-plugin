@@ -1,6 +1,6 @@
 ---
 description: Search the research library with safe FTS5/BM25 ranking and snippets
-argument-hint: <query> [--tag X] [--topic Y] [--project Z] [--entries-only] [--any-term | --fts-query] [--workflow collection|synthesis|general] [-n 20]
+argument-hint: <query> [--tag X] [--topic Y] [--project Z] [--entries-only] [--recall | --any-term | --fts-query] [--workflow collection|synthesis|general] [-n 20]
 allowed-tools: Bash
 ---
 
@@ -17,3 +17,14 @@ Plain search requires every term. Try `--any-term` to broaden discovery while ke
 Use `--fts-query` when you want raw FTS5 syntax: phrase `"chain of thought"`, boolean `cot AND reasoning`, prefix `agent*`, column filter `title: prompting`. Use `--entries-only` to exclude linked external files.
 
 Present the top results with kind, slug, title, confidence, reviewed date, and snippet. Offer to `cat` the most promising entry if the user wants the full content.
+
+For a natural-language question use `--recall` instead of plain mode. It removes
+common question openings and still requires all remaining terms. Preserve quoted
+phrases. If a concept has alternate names, search those separately and merge
+by path. Identify additional matches as broader results. Never silently loosen
+an exact constraint or infer absence from a lexical miss.
+
+Prefer the matching section and path over repeating the title. Metadata-only
+previews are context, not proof. Distinguish collection notes from synthesis.
+Open the canonical passage before quoting, verify its source and preserve
+qualifications, dates, competing evidence and superseded conclusions.

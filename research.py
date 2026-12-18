@@ -480,21 +480,27 @@ def dump_frontmatter(fm: dict, body: str) -> str:
     return f"---\n{fm_text}---\n{body}"
 
 
-SECTION_RE = re.compile(r"^##\s+(TL;DR|Notes|Raw)\s*$", re.MULTILINE)
+SECTION_RE = re.compile(r"^##[ \t]+(TL;DR|Notes|Raw)[ \t]*$", re.IGNORECASE)
 
 
 def split_sections(body: str) -> dict[str, str]:
-    """Return {'tldr': str, 'notes': str, 'raw': str}. Missing sections -> ''."""
-    parts = SECTION_RE.split(body)
-    out = {"tldr": "", "notes": "", "raw": ""}
-    i = 1
-    while i < len(parts) - 1:
-        header = parts[i]
-        content = parts[i + 1].strip()
-        key = {"TL;DR": "tldr", "Notes": "notes", "Raw": "raw"}[header]
-        out[key] = content
-        i += 2
-    return out
+    """Index all prose, including unstructured entries and repeated evidence blocks."""
+    layers = {"tldr": [], "notes": [], "raw": []}
+    key = "notes"
+    fence = ""
+    for line in body.splitlines():
+        if fence:
+            if re.fullmatch(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}\s*", line):
+                fence = ""
+        elif match := re.fullmatch(r" {0,3}(?:(`{3,})[^`]*|(~{3,}).*)", line):
+            fence = match.group(1) or match.group(2)
+        elif match := SECTION_RE.fullmatch(line):
+            key = match.group(1).lower().replace(";", "")
+            if layers[key]:
+                layers[key].append("")
+            continue
+        layers[key].append(line)
+    return {name: "\n".join(lines).strip() for name, lines in layers.items()}
 
 
 def detect_project(cwd: Path | None = None) -> str | None:
@@ -1728,7 +1734,7 @@ def cmd_save(args: argparse.Namespace) -> int:
             fm[list_key] = default
 
     try:
-        _entry_row(fm, body, _slug_to_path(fm["slug"]))
+        row = _entry_row(fm, body, _slug_to_path(fm["slug"]))
     except (TypeError, ValueError) as exc:
         print(f"ERROR: invalid frontmatter: {exc}", file=sys.stderr)
         return 2
@@ -1761,16 +1767,11 @@ def cmd_save(args: argparse.Namespace) -> int:
     except (ValueError, OSError, RuntimeError) as exc:
         print(f"ERROR: invalid slug: {exc}", file=sys.stderr)
         return 2
-    sections = split_sections(body)
-
-    # For project symlink line preview
-    fm["tldr_preview"] = (sections["tldr"].split("\n")[0] if sections["tldr"] else "")[:80]
-
-    # Write canonical file (with slug update applied)
-    # Strip internal tldr_preview before writing frontmatter
-    write_fm = {k: v for k, v in fm.items() if k != "tldr_preview"}
-    new_text = dump_frontmatter(write_fm, body)
-    row = _entry_row(fm, body, canonical)
+    # Collision resolution can change only the slug and canonical path.
+    if fm["slug"] != original_slug:
+        row = (fm["slug"], str(canonical.resolve()), *row[2:])
+    fm.pop("tldr_preview", None)
+    new_text = dump_frontmatter(fm, body)
 
     ensure_layout()
     ensure_db()
@@ -1908,6 +1909,40 @@ def _plain_fts_query(query: str, *, any_term: bool = False) -> str:
     return (" OR " if any_term else " ").join(tokens)
 
 
+def _recall_query(query: str) -> str:
+    """Remove conversational framing only. Keep names, negation and quoted constraints."""
+    query = query.strip()
+    core = re.sub(
+        r"^(?:(?:please|can you|could you)\s+)?"
+        r"(?:what (?:did we (?:find|learn|say) about|about|do we know about)|"
+        r"which (?:entries|notes|sources) mention|show me|find|look up|search for)"
+        r"\s+(?:the\s+)?", "", query, flags=re.I)
+    return _plain_fts_query(core)
+
+
+def _passage_columns(table: str, fields: tuple[str, ...]) -> str:
+    """Request bounded excerpts instead of repeating matching titles and filenames."""
+    # Both FTS schemas place the content columns last, ending at position four.
+    parts = [f"snippet({table}, -1, char(1), char(2), ' … ', 48) AS best_hit"]
+    for column, name in enumerate(fields, 5 - len(fields)):
+        parts.append(f"snippet({table}, {column}, char(1), char(2), ' … ', 48) AS excerpt_{name}")
+    return ", ".join(parts)
+
+
+def _show_passage(row: dict) -> None:
+    """Use the FTS winner when it is a passage, otherwise prefer a matching layer."""
+    excerpts = [(key[8:], row.pop(key) or "") for key in list(row) if key.startswith("excerpt_")]
+
+    # Let FTS5 count query phrases using the index tokenizer (including stemming).
+    best = row.pop("best_hit")
+    section, text = max((item for item in excerpts if item[1].strip()),
+                        key=lambda item: (item[1] == best, "\x01" in item[1]),
+                        default=(None, ""))
+    row["section"] = section
+    row["passage_match"] = "\x01" in text
+    row["snippet"] = text.replace("\x01", "[").replace("\x02", "]")
+
+
 def _search_entries(conn: sqlite3.Connection, args: argparse.Namespace, fts_query: str) -> list[dict]:
     where_clauses = ["entries_fts MATCH ?"]
     params: list[Any] = [fts_query]
@@ -1928,16 +1963,18 @@ def _search_entries(conn: sqlite3.Connection, args: argparse.Namespace, fts_quer
                entries.title,
                entries.path,
                entries.reviewed,
+               entries.workflow,
+               entries.status,
                entries.confidence,
                entries.corroboration,
                entries.projects,
                NULL AS relpath,
                bm25(entries_fts, 8.0, 6.0, 4.0, 2.0, 1.0) AS score,
-               snippet(entries_fts, -1, '[', ']', ' ... ', 32) AS snippet
+               {_passage_columns("entries_fts", ("tldr", "notes", "raw"))}
         FROM entries_fts
         JOIN entries ON entries.id = entries_fts.rowid
         WHERE {' AND '.join(where_clauses)}
-        ORDER BY score
+        ORDER BY score, 2
         LIMIT ?
     """
     params.append(args.n)
@@ -1968,11 +2005,11 @@ def _search_linked_files(conn: sqlite3.Connection, args: argparse.Namespace, fts
                linked_files.project AS project,
                linked_files.relpath AS relpath,
                bm25(linked_files_fts, 2.0, 3.0, 6.0, 4.0, 1.0) AS score,
-               snippet(linked_files_fts, -1, '[', ']', ' ... ', 32) AS snippet
+               {_passage_columns("linked_files_fts", ("summary", "body"))}
         FROM linked_files_fts
         JOIN linked_files ON linked_files.id = linked_files_fts.rowid
         WHERE {' AND '.join(where_clauses)}
-        ORDER BY score
+        ORDER BY score, 2
         LIMIT ?
     """
     params.append(args.n)
@@ -1983,6 +2020,8 @@ def cmd_search(args: argparse.Namespace) -> int:
     ensure_db()
     conn = db_connect()
     fts_query = args.query if args.fts_query else _plain_fts_query(args.query, any_term=getattr(args, "any_term", False))
+    if getattr(args, "recall", False):
+        fts_query = _recall_query(args.query)
     if not fts_query:
         print("ERROR: empty search query", file=sys.stderr)
         conn.close()
@@ -1992,6 +2031,8 @@ def cmd_search(args: argparse.Namespace) -> int:
         rows.extend(_search_linked_files(conn, args, fts_query))
         rows.sort(key=lambda r: r["score"])
         rows = rows[: args.n]
+        for row in rows:
+            _show_passage(row)
     except sqlite3.OperationalError as e:
         print(f"Query error: {e}", file=sys.stderr)
         conn.close()
@@ -2008,7 +2049,9 @@ def cmd_search(args: argparse.Namespace) -> int:
             print(f"  [{label:8s}] {r['slug']:50s}  {r['title']}")
             print(f"     {r['path']}  (reviewed {r['reviewed']}, corroboration {r['corroboration']})")
             if r.get("snippet"):
-                print(f"     {r['snippet']}")
+                kind = r.get("workflow") or r["kind"]
+                label = "excerpt" if r["passage_match"] else "metadata match, preview"
+                print(f"     {kind} · {r['section']} · {label} · {r['snippet']}")
     return 0
 
 
@@ -3497,6 +3540,11 @@ def _reingest(entry_path: Path) -> str:
     fm, body = parse_frontmatter(text)
     fm = _normalise_entry_frontmatter(fm)
     row = _entry_row(fm, body, entry_path, reindex=True)
+    _index_row(row)
+    return fm["slug"]
+
+
+def _index_row(row: tuple) -> None:
     conn = db_connect()
     conn.execute(
         """
@@ -3529,7 +3577,6 @@ def _reingest(entry_path: Path) -> str:
     )
     conn.commit()
     conn.close()
-    return fm["slug"]
 
 
 def cmd_reindex_entry(args: argparse.Namespace) -> int:
@@ -3537,9 +3584,9 @@ def cmd_reindex_entry(args: argparse.Namespace) -> int:
     try:
         fm, body = parse_frontmatter(entry_path.read_text(), fatal=False)
         fm = _normalise_entry_frontmatter(fm)
-        _entry_row(fm, body, entry_path, reindex=True)
+        row = _entry_row(fm, body, entry_path, reindex=True)
         ensure_db()
-        _reingest(entry_path)
+        _index_row(row)
     except (OSError, TypeError, ValueError) as exc:
         print(f"ERROR: cannot reindex entry: {exc}", file=sys.stderr)
         return 2
@@ -3565,7 +3612,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     redirects = 0
     for entry_path in _topic_entry_paths():
         try:
-            fm, _body = parse_frontmatter(entry_path.read_text(), fatal=False)
+            fm, body = parse_frontmatter(entry_path.read_text(), fatal=False)
             slug = fm.get("slug")
             if not slug:
                 if fm.get("status") == "archived" and fm.get("redirect"):
@@ -3575,7 +3622,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
             if slug in seen_paths:
                 duplicates.append((slug, seen_paths[slug], entry_path))
                 continue
-            seen.append(_reingest(entry_path))
+            _index_row(_entry_row(_normalise_entry_frontmatter(fm), body, entry_path, reindex=True))
+            seen.append(slug)
             seen_paths[slug] = entry_path
         except ValueError as e:
             skipped.append((entry_path, str(e)))
@@ -4278,6 +4326,87 @@ TRUST_DIMENSIONS = {
     "nuance",
     "discrepancy_history",
 }
+
+
+def _source_plan(requests: list, root: Path, conn: sqlite3.Connection | None) -> dict:
+    """Plan one capture per compatible source, keeping every consumer and locator."""
+    if not _ep_list(requests, "requests"):
+        raise ValueError("at least one request required")
+    groups, reuse, checked = {}, {}, {}
+    for item in requests:
+        _ep_fields(item, {"task", "url", "scope", "locator", "since"}, "source request",
+                   {"observation", "capture"})
+        if not all(_ep_text(value) for value in item.values()):
+            raise ValueError("source request fields must be nonempty strings")
+        parsed = urllib.parse.urlsplit(item["url"])
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("use credential-free source URLs")
+        url = _canonical_source_url(item["url"])
+        since = datetime.fromisoformat(_validate_iso_date(item["since"], "since", timezone_required=True)
+                                       .replace("Z", "+00:00"))
+        scope, locator, task = item["scope"], item["locator"], item["task"]
+        group = groups.setdefault((url, scope, since), {})
+        entry = group.setdefault(locator, {"tasks": [], "candidates": []})
+        if task not in entry["tasks"]:
+            entry["tasks"].append(task)
+        if ("capture" in item) != ("observation" in item):
+            raise ValueError("supply observation and capture together")
+        if "observation" not in item:
+            continue
+        # A plan explicitly authorizes a retained file inside its own directory.
+        path = _evaluation_file(root, root, item["capture"])
+        oid = item["observation"]
+        if oid not in checked:
+            checked[oid] = None if conn is None else conn.execute(
+                """SELECT s.canonical_url,o.captured_at,o.content_hash,o.locator,o.raw_ref
+                   FROM source_observations o JOIN sources s USING(source_id)
+                   WHERE o.observation_id=? AND o.status='captured'""", (oid,)).fetchone()
+        row = checked[oid]
+        if (row and path.is_file() and row["canonical_url"] == url and row["locator"] == locator
+                and row["raw_ref"] and Path(row["raw_ref"]).is_absolute()
+                and Path(row["raw_ref"]).resolve() == path
+                and since <= datetime.fromisoformat(row["captured_at"].replace("Z", "+00:00"))
+                <= datetime.now(since.tzinfo)):
+            entry["candidates"].append((oid, path))
+
+    reads, captures = {}, []
+    for (url, scope, since), locators in groups.items():
+        needs = []
+        for locator, entry in locators.items():
+            for oid, path in entry["candidates"]:
+                if path not in reads:
+                    reads[path] = "sha256:" + _file_sha256(path)
+                if reads[path] == checked[oid]["content_hash"]:
+                    key = (oid, scope)
+                    hit = reuse.setdefault(key, dict(observation=oid, scope=scope, locator=locator,
+                                                     capture=str(path.relative_to(root)), tasks=[]))
+                    hit["tasks"].extend(t for t in entry["tasks"] if t not in hit["tasks"])
+                    break
+            else:
+                needs.append({"locator": locator, "tasks": entry["tasks"]})
+        if needs:
+            captures.append(dict(url=url, scope=scope, since=since.isoformat(),
+                                 owner=needs[0]["tasks"][0], needs=needs))
+    return {"requests": len(requests), "files_checked": len(reads),
+            "reuse": list(reuse.values()), "collect": captures}
+
+
+def cmd_source_plan(args: argparse.Namespace) -> int:
+    path = Path(args.file).expanduser().resolve()
+    conn = None
+    try:
+        requests = _ep_json(path.read_text(encoding="utf-8"))
+        if DB_PATH.is_file():
+            conn = sqlite3.connect(DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+        print(json.dumps(_source_plan(requests, path.parent, conn), ensure_ascii=False))
+        return 0
+    except (OSError, sqlite3.Error, TypeError, ValueError, RecursionError) as exc:
+        print(f"ERROR: invalid source plan: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def cmd_source_record(args: argparse.Namespace) -> int:
@@ -8363,6 +8492,7 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--entries-only", action="store_true", help="Search only canonical saved entries, not linked external files")
     sp.add_argument("--workflow", choices=("general", "collection", "synthesis"), help="Limit to a saved entry workflow")
     mode = sp.add_mutually_exclusive_group()
+    mode.add_argument("--recall", action="store_true", help="Strip common question prefixes and require every remaining term")
     mode.add_argument("--any-term", action="store_true", help="Match any plain term or quoted phrase")
     mode.add_argument("--fts-query", action="store_true", help="Treat query as raw FTS5 syntax instead of safe plain text")
     sp.add_argument("-n", type=int, default=20)
@@ -8455,6 +8585,10 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--timeout", type=int, default=30, help="Execution timeout in seconds")
     sp.add_argument("--allow-modified-script", action="store_true", help="Run even if analysis.py differs from the plan hash")
     sp.set_defaults(func=cmd_analyze_run)
+
+    sp = sub.add_parser("source-plan", help="Group independent captures and check explicitly offered evidence")
+    sp.add_argument("--file", required=True, help="JSON requests with relative capture paths")
+    sp.set_defaults(func=cmd_source_plan)
 
     sp = sub.add_parser("source-record", help="Append one source capture manifest to the audit ledger")
     sp.add_argument("--manifest", required=True, help="JSON capture manifest produced by a host browser or local extractor")

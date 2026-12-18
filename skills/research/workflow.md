@@ -362,3 +362,17 @@ For detailed methodology and output formats, consult:
 - **`references/persistence.md`** — Phase 6 save contract, three-layer template, frontmatter schema, slug rules
 - **`references/verification.md`** — Claim decomposition and verifier routing (v0.2)
 - **`references/lifecycle.md`** — Staleness, archival, compression (v0.3)
+
+## Memory fidelity
+
+Before parallel collection, group overlapping requests with [source-plan](references/source-plan.md).
+Use one owner per capture. Delegate only independent questions requiring judgment.
+
+For durable notes retain the original claim, scope, units, time, counterevidence
+and source locator together. Distinguish observation, interpretation and
+recommendation. Preserve corrections without presenting obsolete findings as
+current. Check the saved entry by searching for a distinctive phrase and
+opening the hit. A matching title or duplicated synthesis is insufficient.
+Use `search --recall` for conversational questions, then try alternate terminology
+if a relevant source is missing. Compare the passage with its original before
+using it. Keep retrieval excerpts short and include the path and section.

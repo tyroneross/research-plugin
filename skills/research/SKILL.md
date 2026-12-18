@@ -7,22 +7,18 @@ description: Use when the user asks to research, investigate, evaluate, compare 
 
 ## Workflow Detection
 
-Honor explicit controls. Reuse a matching validated receipt. Otherwise replace
-the example query and choose light for a reversible check, standard for a
-comparison, deep for consequential releases. Choose lookup, compare, survey,
-explain or collect. Use persist false only for inline work.
+For a bounded inline decision with no saving, use the steps below directly.
+Skip preliminary routing and extra guides, even for a release check. Preserve
+all safety checks. For saved research, explicit deep work, complex synthesis,
+specialized methods or unresolved conflicts, reuse a matching receipt or route
+once, then follow [the full workflow](workflow.md). Choose lookup, compare,
+survey, explain or collect and adapt depth and overrides. Resolve blockers.
+Use [method routing](references/method-routing.md) for errors and
+`financial-research` for financial work.
 
 ```bash
 python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/research.py" route --request '{"query":"Which prototype should we try first?","task_shape":"compare","methods":[],"approaches":[],"depth":"light","overrides":{"persist":false}}' --json
 ```
-
-For specialized methods or validation errors see [routing](references/method-routing.md).
-Resolve blockers first. Use [the full workflow](workflow.md) for standard/deep,
-saved, multi-part, quantitative or specialized work, including approach selection,
-snowballing, collection, ingestion and synthesis. Route financial work to
-`financial-research`. Apply the evidence check below at every depth, then
-follow the full workflow for delivery and persistence where applicable.
-For a simple light inline answer load no more guides.
 
 ### Phase 1 — Frame
 
@@ -41,8 +37,10 @@ then its structured web search/open connector (`web__run`) or the host equivalen
 Never construct or evaluate a hand-written wrapper around connectors. On schema
 error retry the smallest valid request once, then use a known official page.
 
-Start with the closest original source. For a light check use one or two
-sources and stop when a plausible objection cannot change the next action.
+Start with the primary specification or original data. Batch independent
+lookups. Prefer one targeted read to repeated searches. For a single mechanism
+start with one or two primary pages. Avoid broad surveys for spec questions. Stop when the decisive
+claims and exceptions are supported. Expand for genuine gaps, never quotas.
 Run the following once on the pivotal claim before recommending action.
 Supply independently extracted labels for the claim and what the passage
 actually covers, using identical terms only for equivalent concepts.
@@ -59,6 +57,11 @@ Cite the original URL beside the finding and flag inaccessible evidence.
 
 ### Deliver
 
-Lead with the decision. Name a small implementation check with expected behavior
-for success, failure and ambiguous input. State what would reverse the decision.
-Keep within the requested length including links. Avoid repeating the plan.
+Lead with the decision. Preserve qualifiers, disagreements, dates and scope
+with the relevant evidence. Separate fact from inference. For implementation,
+trace a normal, boundary, failed and late or repeated event before answering.
+Give a concrete check from the requested initial state. Assert a valid outcome
+as well as rejection, so a system that does nothing fails. Exercise exact
+boundaries and reversed ordering. Specify integration prerequisites and recovery.
+Check every output field against these traces. Block unsafe releases.
+Budget space for required output and links. Aim for 70% of the word cap.

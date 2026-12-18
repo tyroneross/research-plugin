@@ -7,7 +7,7 @@ allowed-tools: Bash, WebSearch, WebFetch, Read, Write
 Research `$ARGUMENTS` using this plugin's `skills/research/SKILL.md`.
 If no topic was supplied, ask for the question first.
 
-Obtain the initial route:
+For a bounded inline decision without persistence, follow the skill directly. Otherwise obtain the initial route:
 
 ```bash
 python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/research.py" route --query "$ARGUMENTS" --json
