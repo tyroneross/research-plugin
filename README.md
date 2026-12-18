@@ -33,6 +33,20 @@ Semantic search is optional. It uses NumPy, tokenizers, mlx-embeddings and an ex
 
 A verbatim match for six or more words returns the matching passages immediately. Otherwise the first semantic lookup builds a private, disposable `semantic.npz` in the research index directory. Each subsequent CLI process reloads the model but reuses unchanged vectors. Only the title and beginning of the summary or first available text field fit the 128-token input window. Search full text separately for details buried in long notes. Semantic ranking can displace lexical hits. Similarity measures subject proximity and cannot establish support for a claim.
 
+### Follow a question across notes and projects
+
+```bash
+python3 research.py search --semantic --context "wiki indexing" "Which alternatives work offline?"
+python3 research.py search --semantic --timeline "When did we test search architectures?"
+python3 research.py search --semantic --repos-root ~/dev/git-folder "What can I reuse from Trips in Family?"
+```
+
+Long requests use one query embedding and separate lexical scores for question clauses. The encoder reads up to 128 tokens. Lexical scoring sees the complete query. Include relevant prior context explicitly. Approximate spelling and related terms influence ranking without rewriting your question.
+
+Timeline results are ordered by note creation date, with undated records last. The labels are hints from wording. Check source dates, code, run records or deployment evidence before concluding when something was used.
+
+Repository discovery is local and opt-in. It checks a checkout or immediate child checkouts, including nested `repo/` roots. It reads bounded guidance excerpts and source filenames, skipping symlinks and common build folders. Results are leads for inspection. The scan can miss aliases, nested projects and undocumented behavior. When leads exist they take precedence over library results. Otherwise normal semantic search runs. Use a separate library search for quotes, metadata filters or explicit timelines.
+
 ### Expand from an idea or expert tip
 
 ```text

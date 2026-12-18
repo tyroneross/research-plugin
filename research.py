@@ -2048,14 +2048,23 @@ def _semantic_rows(conn, args, lexical):
         # Native MLX and tokenizer loaders also raise backend-specific exceptions.
         raise RuntimeError(f"cannot load local mxbai model ({exc})") from exc
     matrix = sem.vectors(encoder, docs, INDEX_DIR / 'semantic.npz')
-    scores = matrix @ encoder.queries([args.query])[0]
+    from scripts import search_intent
+    context = getattr(args, "context", None)
+    query = args.query if not context else f"{args.query} (prior context: {context})"
+    scores = matrix @ encoder.queries([query])[0]
     exact = {(r["kind"], r["_id"]): r for r in lexical}
     for i, doc in enumerate(docs):
         scope = allowed if doc[0] == 'entry' else links
         if scope is not None and doc[1] not in scope:
             scores[i] = -1
     results = []
-    for similarity, key in sem.rank(docs, scores, exact, args.n, _recall_core(args.query)):
+    if context or args.timeline or len(args.query.split()) >= 10:
+        ranked = search_intent.rank(docs, scores, exact, args.n, args.query, context, args.timeline)
+    else:
+        ranked = sem.rank(docs, scores, exact, args.n, _recall_core(args.query))
+        if not ranked and not lexical:
+            ranked = search_intent.rank(docs, scores, exact, args.n, args.query)
+    for similarity, key in ranked:
         kind, identifier = key
         if key in exact:
             row = exact[key]
@@ -2085,9 +2094,30 @@ def _semantic_rows(conn, args, lexical):
 
 
 def cmd_search(args: argparse.Namespace) -> int:
+    semantic = getattr(args, 'semantic', False)
+    root = getattr(args, "repos_root", None)
+    if not semantic and (root or getattr(args, "timeline", False) or getattr(args, "context", None)):
+        print("Context, timeline and repository discovery require --semantic", file=sys.stderr)
+        return 2
+    if root and (not args.query.strip() or args.timeline or not root.expanduser().is_dir() or '"' in args.query or args.entries_only
+                 or args.project or args.tag or args.topic or args.status or args.workflow):
+        print("Use --repos-root with a directory and an unquoted, unfiltered search without --timeline", file=sys.stderr)
+        return 2
+    if root:
+        from scripts.repo_evidence import discover
+        try:
+            leads = discover(" ".join(filter(None, [args.context, args.query])), root, args.n)
+        except OSError as exc:
+            print(f"Cannot read repository root: {exc}", file=sys.stderr)
+            return 2
+        if leads:
+            return _print_search(args, leads)
+
     ensure_db()
     conn = db_connect()
-    semantic = getattr(args, 'semantic', False)
+    if semantic:
+        from scripts import search_intent
+        args.timeline = getattr(args, "timeline", False) or search_intent.timeline_requested(args.query)
     fts_query = args.query if args.fts_query else _plain_fts_query(args.query, any_term=getattr(args, "any_term", False))
     if getattr(args, "recall", False) or semantic:
         fts_query = _recall_query(args.query)
@@ -2106,7 +2136,7 @@ def cmd_search(args: argparse.Namespace) -> int:
         # Long verbatim passages can occur far beyond the embedding window.
         hybrid = semantic and '"' not in args.query
         rows = []
-        if hybrid and len(args.query.split()) >= 6:
+        if hybrid and not getattr(args, "context", None) and len(args.query.split()) >= 6:
             rows = lookup(_quote_fts_token(args.query))
         verbatim = bool(rows)
         if not verbatim:
@@ -2118,6 +2148,15 @@ def cmd_search(args: argparse.Namespace) -> int:
                 rows = _semantic_rows(conn, args, rows) or rows
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 print(f"Semantic search unavailable, returning lexical matches: {exc}", file=sys.stderr)
+        if semantic and args.timeline:
+            for row in rows:
+                created = None
+                if row["kind"] == "entry":
+                    created = conn.execute("SELECT created FROM entries WHERE slug=?", (row["slug"],)).fetchone()[0]
+                row["note_date"] = created or "undated"
+                row["evidence_hint"] = search_intent.evidence_type(
+                    f"{row['title']} {row.get('snippet', '')}")
+            rows.sort(key=lambda r: r["note_date"])
         for row in rows:
             row.pop("_id", None)
     except sqlite3.OperationalError as e:
@@ -2125,9 +2164,18 @@ def cmd_search(args: argparse.Namespace) -> int:
         conn.close()
         return 2
     conn.close()
+    return _print_search(args, rows)
+
+
+def _print_search(args, rows):
+    def search_label(row):
+        if "note_date" in row:
+            return f"note {row['note_date']} · {row['evidence_hint']}"
+        return row.get("match", row.get("evidence_type", "lexical"))
+
     if getattr(args, 'compact', False):
         for r in rows:
-            print(f"{r.get('match', 'lexical')}\t{r['slug']}\t{' '.join((r['title'] or '').split())}")
+            print(f"{search_label(r)}\t{r['slug']}\t{' '.join((r['title'] or '').split())}")
     elif args.json:
         print(json.dumps([dict(r) for r in rows], indent=2, default=str))
     else:
@@ -2135,8 +2183,13 @@ def cmd_search(args: argparse.Namespace) -> int:
             print("No matches.")
             return 0
         for r in rows:
-            label = r["confidence"] if r["kind"] == "entry" else "linked"
-            print(f"  [{label:8s}] {r['slug']:50s}  {r['title']}")
+            if r["kind"] == "repository":
+                print(f"  [{r['evidence_type']}] {r['path']} · {r['section']} · {r['snippet']}")
+                continue
+            confidence = r["confidence"] if r["kind"] == "entry" else "linked"
+            if "note_date" in r:
+                print(f"  {search_label(r)}")
+            print(f"  [{confidence:8s}] {r['slug']:50s}  {r['title']}")
             print(f"     {r['path']}  (reviewed {r['reviewed']}, corroboration {r['corroboration']})")
             if r.get("snippet"):
                 kind = r.get("workflow") or r["kind"]
@@ -8584,6 +8637,9 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--entries-only", action="store_true", help="Search only canonical saved entries, not linked external files")
     sp.add_argument("--workflow", choices=("general", "collection", "synthesis"), help="Limit to a saved entry workflow")
     mode = sp.add_mutually_exclusive_group()
+    sp.add_argument("--context", help="Prior turn or project context for a semantic follow-up")
+    sp.add_argument("--timeline", action="store_true", help="Order relevant results by note creation date")
+    sp.add_argument("--repos-root", type=Path, help="Include local repository evidence under this directory")
     mode.add_argument("--semantic", action="store_true", help="Local hybrid retrieval with strict quoted phrases")
     mode.add_argument("--recall", action="store_true", help="Strip common question prefixes and require every remaining term")
     mode.add_argument("--any-term", action="store_true", help="Match any plain term or quoted phrase")

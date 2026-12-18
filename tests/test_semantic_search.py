@@ -128,3 +128,56 @@ def test_draw_excludes_seen_questions_and_targets():
     assert {x["targets"][0] for x in sample} == set("2345678")
     with pytest.raises(ValueError, match="Insufficient"):
         draw(bank, {"request": 8}, 42, previous)
+
+
+def test_intent_preserves_question_and_context(library, monkeypatch, capsys):
+    from scripts import search_intent
+    assert search_intent.facets("Why cache notes? And when did we test this?") == [
+        "Why cache notes", "when did we test this"]
+    seen = []
+
+    class Encoder:
+        def queries(self, texts):
+            seen.extend(texts)
+            return [1]
+
+    class Matrix:
+        def __matmul__(self, query):
+            return [.74, .74]
+
+    monkeypatch.setattr(sem, "Encoder", Encoder)
+    monkeypatch.setattr(sem, "vectors", lambda *args: Matrix())
+    q = "What about the alternatives without cloud storage?"
+    assert research.main(["search", q, "--semantic", "--context", "Research Plugin Search",
+                          "--entries-only", "--json"]) == 0
+    assert len(seen) == 1 and q in seen[0] and "Research Plugin Search" in seen[0]
+    row, = json.loads(capsys.readouterr().out)
+    assert row["kind"] == "entry"
+
+
+def test_timeline_keeps_note_date_separate_from_use(library, capsys):
+    from scripts import search_intent
+    assert search_intent.timeline_requested("When did we use it?")
+    assert search_intent.evidence_type("proposed production deployment") == "proposal"
+    assert research.main(["search", '"search quality"', "--semantic", "--timeline", "--json"]) == 0
+    row, = json.loads(capsys.readouterr().out)
+    assert row["note_date"] == "2026-05-27"
+    assert "evidence_hint" in row and "deployed_at" not in row
+
+
+def test_query_features_never_revive_filtered_entries():
+    from scripts import search_intent
+    docs = [("entry", 1, "Branch indexing", ""), ("linked", 2, "Pilot for indexing", "")]
+    assert search_intent.rank(docs, [.75, -1], {}, 3, "history of indexing", timeline=True) == [
+        (.75, ("entry", 1))]
+
+
+def test_repository_cli_is_scoped_and_requires_opt_in(tmp_path, capsys):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "AGENTS.md").write_text("The daemon ships as ez-ptyd, formerly ptyd.")
+    args = ["search", "aliases like pdyd", "--repos-root", str(tmp_path), "--json"]
+    assert research.main(args) == 2
+    assert research.main(args + ["--semantic", "--entries-only"]) == 2
+    assert research.main(args + ["--semantic"]) == 0
+    row, = json.loads(capsys.readouterr().out)
+    assert row["evidence_type"] == "possible alias"

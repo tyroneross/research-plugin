@@ -373,6 +373,13 @@ and source locator together. Distinguish observation, interpretation and
 recommendation. Preserve corrections without presenting obsolete findings as
 current. Check the saved entry by searching for a distinctive phrase and
 opening the hit. A matching title or duplicated synthesis is insufficient.
+Keep long requests intact. Use `--context` for the prior subject of a follow-up.
+For historical use, run semantic search with `--timeline` and verify proposal,
+trial and deployment dates separately. For cross-project reuse or aliases,
+use `--semantic --repos-root DIR` within the requested scope and check the
+files behind the leads. Separate reusable behavior, required changes and
+missing capabilities. Look for runtime records when the question is about
+frequency or observed usage.
 When the user remembers an idea in different words, try
 `search --semantic --compact -n 3` for a shortlist. Verify the source before
 using a result. For exact details or conversational keyword searches, use

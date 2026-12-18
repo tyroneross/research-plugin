@@ -1,6 +1,6 @@
 ---
 description: Search the research library with safe FTS5/BM25 ranking and snippets
-argument-hint: <query> [--tag X] [--topic Y] [--project Z] [--entries-only] [--compact] [--semantic | --recall | --any-term | --fts-query] [--workflow collection|synthesis|general] [-n 20]
+argument-hint: <query> [--tag X] [--topic Y] [--project Z] [--entries-only] [--compact] [--context TEXT] [--timeline] [--repos-root DIR] [--semantic | --recall | --any-term | --fts-query] [--workflow collection|synthesis|general] [-n 20]
 allowed-tools: Bash
 ---
 
@@ -24,6 +24,21 @@ retaining strong semantic neighbors.
 Any quoted phrase keeps the whole query lexical. If the local MLX model is
 unavailable or no vectors qualify, results come from `--recall`. Use lexical
 search for exact identifiers and details deep in a document.
+
+Keep the original wording, constraints and comparison target. For a follow-up
+pass the relevant prior subject in `--context` with `--semantic`. The host
+provides this text explicitly. Quoted queries stay lexical.
+
+With `--semantic --timeline`, report the note creation date and verify each
+event against the underlying evidence. A proposal, trial, deployment and
+current operation require different proof. Label missing dates or usage evidence.
+
+For an explicit cross-project request, use `--semantic --repos-root DIR` with
+a scoped local project directory or its parent. Name the source app before
+the destination when looking for reuse. Read matched files before claiming
+a capability. Check target requirements, permissions, dependencies and gaps.
+If the question asks for actual frequency or current status, check usage logs
+or live state. An indexed note alone cannot answer it.
 
 In the standard view present the top results with kind, slug, title, confidence, reviewed date, and snippet. Offer to `cat` the most promising entry if the user wants the full content.
 
