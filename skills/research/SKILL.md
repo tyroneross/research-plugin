@@ -17,8 +17,44 @@ Reuse it without another call only when those fields match the host's reading.
 Otherwise classify or correct the contract in the host and validate once inline:
 
 ```bash
-python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/research.py" route --request '<JSON contract>' --json
+python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/research.py" route --request '{"query":"Which prototype should we try first?","task_shape":"compare","methods":[],"approaches":[],"depth":"light","overrides":{"persist":false}}' --json
 ```
+
+Replace the example query and depth. The only task shapes are `lookup`,
+`compare`, `survey`, `explain`, and `collect`. Use `"persist":false` only for
+inline-only work. Omit overrides unless explicitly requested. Check the
+receipt before sourcing. On validation error correct the field using
+[method-routing.md](references/method-routing.md) before proceeding.
+
+### Choose effort by decision
+
+For ordinary research, ask what would change the next action. Honor explicit
+depth and budget. Split mixed requests by consequence before choosing effort.
+
+- Light for cheap, reversible trials. Check the pivotal assumption against
+  direct evidence and look for a reason to reverse course. Recommend the
+  smallest observable test. Stop when further reading won't change that test.
+- Standard for choosing between alternatives. Seek independent evidence and
+  a counterexample. Check that population, intervention and outcome match.
+- Deep for consequential releases or hard-to-reverse errors. Verify critical
+  requirements against authoritative sources and specify acceptance tests.
+  Defer only the affected decision when a critical check remains open.
+
+Apply the strictest necessary depth to the run, spending extra effort only
+on unresolved material claims. A proxy can motivate a test. It cannot
+establish the target outcome. Open the pivotal source, check its actual
+finding and cite the direct link. Mark inaccessible evidence unverified.
+When space is tight, integrate coverage and uncertainty into the recommendation.
+Keep planning notes internal. Respect the answer limit including links.
+For short answers, draft below the limit and count the final Markdown before
+delivery where possible. Cut secondary examples before cutting decision rules.
+
+Before stopping, check whether the evidence measures the actual failure or
+benefit at issue. If only a proxy was found, spend a remaining search on the
+exact comparison and outcome. Prefer direct evidence over recency alone.
+For proposed experiments state the expected result for each control separately
+from the release criterion. Cover mixed results. Explain what a small sample
+can reveal and avoid unsupported percentage cutoffs.
 
 Set `query`, `task_shape`, ordered `methods` (or `[]` for ordinary research),
 and `approaches` when already known. Put explicit user controls in `overrides`.

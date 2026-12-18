@@ -95,3 +95,18 @@ def test_overlays_reuse_route_depth_and_gate_selection_guide():
     assert 'approach_selection_required: true' in financial
     assert 'Only standalone optimization without a route receipt' in optimization
     assert 'Only for standalone optimization' in standalone
+
+
+def test_skill_example_routes_without_retry(tmp_path):
+    import shlex
+
+    skill = (ROOT / 'skills/research/SKILL.md').read_text()
+    example = next(line for line in skill.splitlines() if ' route --request ' in line)
+    args = shlex.split(example)
+    result = route(tmp_path, *args[args.index('route') + 1:])
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads(result.stdout)
+    assert receipt['task_shape'] == 'compare'
+    assert receipt['depth'] == 'light'
+    assert receipt['persist'] is False
+    assert not receipt['blockers']
