@@ -110,3 +110,51 @@ def test_skill_example_routes_without_retry(tmp_path):
     assert receipt['depth'] == 'light'
     assert receipt['persist'] is False
     assert not receipt['blockers']
+
+
+def test_light_skill_loads_full_contract_only_on_demand():
+    folder = ROOT / 'skills/research'
+    entry = (folder / 'SKILL.md').read_text()
+    assert len(entry.encode()) < 6000
+    assert '(workflow.md)' in entry
+    workflow = (folder / 'workflow.md').read_text()
+    for heading in ('### Phase 1', '### Phase 2', '### Phase 6', 'research.py" save'):
+        assert heading in workflow
+
+
+@pytest.mark.parametrize('changes,stance,scope,direct', [
+    ({}, 'supports', 'direct', True),
+    ({'context': ' MOBILE  '}, 'supports', 'direct', True),
+    ({}, 'contradicts', 'direct', False),
+    ({}, 'unclear', 'direct', False),
+    ({'intervention': 'provider'}, 'supports', 'indirect', False),
+    ({'outcome': 'interest'}, 'supports', 'indirect', False),
+    ({'context': None}, 'supports', 'unknown', False),
+    ({'context': None, 'outcome': 'interest'}, 'supports', 'indirect', False),
+])
+def test_claim_scope(changes, stance, scope, direct):
+    claim = dict(context='mobile', intervention='signature style', outcome='completion')
+    data = dict(claim=claim, source={**claim, **changes}, reference='paper table 2',
+                finding='Mobile survey results', stance=stance)
+    result = subprocess.run([sys.executable, str(ROOT / 'research.py'), 'relevance',
+                             '--request', json.dumps(data)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads(result.stdout)
+    assert receipt['scope'] == scope
+    assert receipt['direct_support'] is direct
+    assert receipt['missing'] == [k for k, v in changes.items() if v is None]
+
+
+def test_relevance_example_and_input_validation():
+    import shlex
+
+    skill = (ROOT / 'skills/research/SKILL.md').read_text()
+    example = next(line for line in skill.splitlines() if ' relevance --request ' in line)
+    request = shlex.split(example)[-1]
+    cmd = [sys.executable, str(ROOT / 'research.py'), 'relevance', '--request']
+    output = subprocess.check_output([*cmd, request], text=True)
+    assert json.loads(output)['mismatches'] == ['intervention']
+    for invalid in ('{}', '[]', '{"a":1,"a":2}', request.replace('"supports"', '"yes"'),
+                    request.replace('"mobile"', 'null'), request.replace('"completion"', '""')):
+        r = subprocess.run([*cmd, invalid], text=True, capture_output=True)
+        assert r.returncode == 2 and 'invalid relevance request' in r.stderr

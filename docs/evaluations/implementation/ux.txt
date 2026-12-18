@@ -1,0 +1,2 @@
+Quick reversible prototype decision. Our horizontal tabs show remote panels after a noticeable delay. Which keyboard behavior should we implement for arrow keys, activation, entering the tab list and leaving it? Include an acceptance check and a condition for changing the design.
+End with one bare JSON line configuring our prototype. Choose exactly one value per field from {"arrow":"select|focus","edge":"wrap|stop","activate":"enter|space|both|none","entry":"first|selected","vertical":"scroll|switch"}.

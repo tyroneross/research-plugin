@@ -7161,6 +7161,50 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------- source relevance ----------
+
+def _source_relevance(request):
+    """Check scope using independently coded facets. No inference of factual truth."""
+    _ep_fields(request, {"claim", "source", "reference", "finding", "stance"}, "relevance")
+    facets = ("context", "intervention", "outcome")
+    for name in ("claim", "source"):
+        _ep_fields(request[name], set(facets), name)
+        for key, value in request[name].items():
+            if name == "source" and value is None:
+                continue
+            if not _ep_text(value):
+                raise ValueError(f"{name}.{key} must be a nonempty label")
+    if not all(_ep_text(request[k]) for k in ("reference", "finding")):
+        raise ValueError("reference and finding required")
+    stance = request["stance"]
+    if stance not in ("supports", "contradicts", "unclear"):
+        raise ValueError("invalid stance")
+
+    def normalize(value):
+        return " ".join(value.casefold().split())
+
+    missing, mismatches = [], []
+    for key in facets:
+        observed = request["source"][key]
+        if observed is None:
+            missing.append(key)
+        elif normalize(observed) != normalize(request["claim"][key]):
+            mismatches.append(key)
+    scope = "indirect" if mismatches else "unknown" if missing else "direct"
+    return {"scope": scope, "stance": stance, "missing": missing, "mismatches": mismatches,
+            "direct_support": scope == "direct" and stance == "supports",
+            "reference": request["reference"]}
+
+
+def cmd_relevance(args):
+    try:
+        print(json.dumps(_source_relevance(_ep_json(args.request)), ensure_ascii=False))
+    except (ValueError, RecursionError) as exc:
+        print(f"ERROR: invalid relevance request: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 # ---------- adaptive grouping and evidence convergence ----------
 
 def _entropy(labels):
@@ -8520,6 +8564,10 @@ def main(argv: list[str] | None = None) -> int:
     sp = sub.add_parser("run-metrics", help="Calculate interval-union fan-out timing, explicit merge handoff, and reported counters")
     sp.add_argument("--run-id", required=True)
     sp.set_defaults(func=cmd_run_metrics)
+
+    sp = sub.add_parser("relevance", help="Compare reviewed claim and source scope")
+    sp.add_argument("--request", required=True, help="JSON with claim, source, reference, finding and stance")
+    sp.set_defaults(func=cmd_relevance)
 
     sp = sub.add_parser("convergence", help="Evaluate grouping and evidence convergence across reviewed rounds")
     sp.add_argument("--file", required=True, help="Version 1 JSON plan with relative evidence paths")

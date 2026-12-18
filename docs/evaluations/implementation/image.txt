@@ -1,0 +1,2 @@
+Quick prototype. At widths below 600 CSS pixels we want a tight crop of a speaker, otherwise a wide stage photo. Each composition has standard and high-density files. How should we serve the right visual, keep a fallback and check the decision? Can we promise faster loading?
+End with one bare JSON configuration line. Choose one value per field from {"switch":"width|density","boundary600":"tight|wide","retina":"same|double","fallback":"img|none","alt":"img|source|none"}. The image conveys information, and retina means preferring the available 2x file on a 2x screen.
