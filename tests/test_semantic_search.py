@@ -96,3 +96,35 @@ def test_incremental_private_cache(tmp_path):
     cache.write_bytes(b"PK\x03\x04broken")
     sem.vectors(Encoder(), rows, cache)
     assert len(calls) == 4
+
+
+def test_phrase_lookup_preserves_passage_and_scope(library, monkeypatch, capsys):
+    monkeypatch.setattr(sem, "Encoder", lambda: pytest.fail("verbatim passage needs no encoder"))
+    q = "should handle hyphenated terms like research-plugin without requiring raw FTS5 syntax"
+    assert research.main(["search", q, "--semantic", "--project", "research-plugin", "--json"]) == 0
+    row, = json.loads(capsys.readouterr().out)
+    assert row["passage_match"] and row["section"] == "notes"
+
+
+def test_anchor_does_not_displace_close_paraphrase():
+    rows = [("entry", 1, "Terminal startup time"), ("entry", 2, "Boot latency"),
+            ("entry", 3, "Terminal themes"), ("entry", 4, "Terminal startup")]
+    result = sem.rank(rows, [.72, .82, .71, -1], {("entry", 1), ("entry", 3)}, 3, "terminal startup")
+    assert result == [(.72, ("entry", 1)), (.82, ("entry", 2))]
+
+
+def test_unique_full_text_evidence_survives_weak_embedding():
+    rows = [("linked", 1, "Transcripts"), ("entry", 1, "Interviews")]
+    assert sem.rank(rows, [.63, .72], {("linked", 1)}, 3, "conversation recall") == [
+        (.63, ("linked", 1)), (.72, ("entry", 1))]
+
+
+def test_draw_excludes_seen_questions_and_targets():
+    from scripts.sample_retrieval import draw
+    bank = [{"query": f"Question {i}", "kind": "request", "targets": [str(i)]} for i in range(9)]
+    previous = [{"query": "  QUESTION  1", "targets": ["0"]}]
+    sample = draw(bank, {"request": 7}, 42, previous)
+    assert sample == draw(bank, {"request": 7}, 42, previous)
+    assert {x["targets"][0] for x in sample} == set("2345678")
+    with pytest.raises(ValueError, match="Insufficient"):
+        draw(bank, {"request": 8}, 42, previous)

@@ -17,8 +17,10 @@ Plain search requires every term. Try `--any-term` to broaden discovery while ke
 Use `--fts-query` when you want raw FTS5 syntax: phrase `"chain of thought"`, boolean `cot AND reasoning`, prefix `agent*`, column filter `title: prompting`. Use `--entries-only` to exclude linked external files.
 
 For a remembered concept or paraphrase, try `--semantic --compact -n 3`.
-Return only match type, slug and title in compact mode. Semantic search ranks
-nearby local vectors and favors lexical hits inside the similarity window.
+Return only match type, slug and title in compact mode. For six or more words, semantic search first checks for the whole phrase
+in the filtered library. A match returns lexical excerpts directly. Otherwise
+it favors titles covering all query terms and unique full-text matches while
+retaining strong semantic neighbors.
 Any quoted phrase keeps the whole query lexical. If the local MLX model is
 unavailable or no vectors qualify, results come from `--recall`. Use lexical
 search for exact identifiers and details deep in a document.

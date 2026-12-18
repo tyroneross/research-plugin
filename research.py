@@ -1909,7 +1909,7 @@ def _plain_fts_query(query: str, *, any_term: bool = False) -> str:
     return (" OR " if any_term else " ").join(tokens)
 
 
-def _recall_query(query: str) -> str:
+def _recall_core(query: str) -> str:
     """Remove conversational framing only. Keep names, negation and quoted constraints."""
     query = query.strip()
     core = re.sub(
@@ -1917,7 +1917,11 @@ def _recall_query(query: str) -> str:
         r"(?:what (?:did we (?:find|learn|say) about|about|do we know about)|"
         r"which (?:entries|notes|sources) mention|show me|find|look up|search for)"
         r"\s+(?:the\s+)?", "", query, flags=re.I)
-    return _plain_fts_query(core)
+    return core
+
+
+def _recall_query(query: str) -> str:
+    return _plain_fts_query(_recall_core(query))
 
 
 def _passage_columns(table: str, fields: tuple[str, ...]) -> str:
@@ -2051,7 +2055,7 @@ def _semantic_rows(conn, args, lexical):
         if scope is not None and doc[1] not in scope:
             scores[i] = -1
     results = []
-    for similarity, key in sem.rank(docs, scores, exact, args.n):
+    for similarity, key in sem.rank(docs, scores, exact, args.n, _recall_core(args.query)):
         kind, identifier = key
         if key in exact:
             row = exact[key]
@@ -2093,13 +2097,23 @@ def cmd_search(args: argparse.Namespace) -> int:
         return 2
     try:
         conn.execute("BEGIN")
-        rows = _search_entries(conn, args, fts_query)
-        rows.extend(_search_linked_files(conn, args, fts_query))
-        rows.sort(key=lambda r: r["score"])
-        rows = rows[: args.n]
+        def lookup(query):
+            hits = _search_entries(conn, args, query)
+            hits.extend(_search_linked_files(conn, args, query))
+            hits.sort(key=lambda r: r["score"])
+            return hits[:args.n]
+
+        # Long verbatim passages can occur far beyond the embedding window.
+        hybrid = semantic and '"' not in args.query
+        rows = []
+        if hybrid and len(args.query.split()) >= 6:
+            rows = lookup(_quote_fts_token(args.query))
+        verbatim = bool(rows)
+        if not verbatim:
+            rows = lookup(fts_query)
         for row in rows:
             _show_passage(row)
-        if semantic and '"' not in args.query:
+        if hybrid and not verbatim:
             try:
                 rows = _semantic_rows(conn, args, rows) or rows
             except (ImportError, OSError, RuntimeError, ValueError) as exc:

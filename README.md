@@ -31,7 +31,7 @@ Compact results show the match type, slug and title. Omit `--compact` to see pat
 
 Semantic search is optional. It uses NumPy, tokenizers, mlx-embeddings and an existing local MLX snapshot of `mlx-community/mxbai-embed-large-v1` on Apple silicon. It checks the local Hugging Face cache or a snapshot directory set in `RESEARCH_MXBAI_DIR`. It downloads no weights. If unavailable, it warns on stderr and uses lexical recall.
 
-The first search builds a private, disposable `semantic.npz` in the research index directory. Each subsequent CLI process reloads the model but reuses unchanged vectors. Only the title and beginning of the summary or first available text field fit the 128-token input window. Search full text separately for details buried in long notes. Semantic ranking can displace lexical hits. Similarity measures subject proximity and cannot establish support for a claim.
+A verbatim match for six or more words returns the matching passages immediately. Otherwise the first semantic lookup builds a private, disposable `semantic.npz` in the research index directory. Each subsequent CLI process reloads the model but reuses unchanged vectors. Only the title and beginning of the summary or first available text field fit the 128-token input window. Search full text separately for details buried in long notes. Semantic ranking can displace lexical hits. Similarity measures subject proximity and cannot establish support for a claim.
 
 ### Expand from an idea or expert tip
 

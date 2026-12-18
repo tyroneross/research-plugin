@@ -1,6 +1,7 @@
 """Optional offline retrieval using the local MLX mxbai-embed-large-v1 snapshot."""
 import hashlib
 import os
+import re
 from pathlib import Path
 import tempfile
 from zipfile import BadZipFile
@@ -91,17 +92,35 @@ def vectors(encoder, rows, cache):
     return matrix
 
 
-def rank(rows, scores, exact, limit):
-    """Conservative cosine window calibrated for this encoder, not a probability."""
+def _terms(text):
+    return set(re.findall(r"\w+", (text or "").casefold()))
+
+
+def rank(rows, scores, exact, limit, query=""):
+    """Prefer complete title matches and preserve unique full-text evidence."""
+    terms = _terms(query)
     candidates = []
     for row, similarity in zip(rows, scores):
+        if similarity < 0:  # filtered out before ranking
+            continue
         key = (row[0], row[1])
-        if similarity >= 0.65:
-            candidates.append((float(similarity), key))
+        title_match = len(terms) >= 2 and terms <= _terms(row[2])
+        unique = len(exact) == 1 and key in exact
+        if similarity < 0.65 and not (title_match or unique):
+            continue
+        score = float(similarity)
+        bonus = 0.025 if key in exact else 0
+        if title_match:
+            bonus += 0.15
+        elif unique:
+            bonus += 0.07
+        candidates.append((score + bonus, score, key))
     candidates.sort(key=lambda item: -item[0])
     if not candidates:
         return []
-    cutoff = candidates[0][0] - 0.045
-    close = [(score, key) for score, key in candidates if score >= cutoff]
-    close.sort(key=lambda item: -(item[0] + (0.025 if item[1] in exact else 0)))
-    return close[:limit]
+    best = candidates[0][0]
+    # A title bonus should not displace an exceptionally close semantic result.
+    # Without any lexical anchors, retain the wider paraphrase window.
+    window = 0.025 if exact else 0.045
+    return [(score, key) for adjusted, score, key in candidates
+            if adjusted >= best - window or score >= 0.80][:limit]
