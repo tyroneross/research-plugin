@@ -160,6 +160,10 @@ for revision commands, schemas, and review steps. All three scripts share the
 implementation in `research.py`. The new `research.earnings.v1` schema does not
 claim compatibility with historical WorkWiki output packs.
 
+## Evidence convergence and partition entropy
+
+Run `python3 research.py convergence --file plan.json --out receipt.json` on frozen source notes. Compare candidate groupings, follow each claim across rounds and distinguish exhaustion from saturation. The [plan format and evaluation rules](skills/research/references/convergence.md) explain the required reviewer judgments and the limits of the metrics.
+
 ## Roots
 
 Examples use generic project paths. Machine-specific Build Loop state and personal workspace pointers are excluded from tracked plugin files; existing local state remains local.

@@ -1,6 +1,6 @@
 ---
 description: Search the research library with safe FTS5/BM25 ranking and snippets
-argument-hint: <query> [--tag X] [--topic Y] [--project Z] [--entries-only] [--fts-query] [-n 20]
+argument-hint: <query> [--tag X] [--topic Y] [--project Z] [--entries-only] [--any-term | --fts-query] [--workflow collection|synthesis|general] [-n 20]
 allowed-tools: Bash
 ---
 
@@ -11,6 +11,8 @@ python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/re
 ```
 
 Default mode treats the query as plain text and safely quotes tokens before sending them to FTS5, so terms like `research-plugin` work without special escaping. Results include highlighted snippets.
+
+Plain search requires every term. Try `--any-term` to broaden discovery while keeping quoted phrases intact. Use `--workflow collection` to search source notes separately from syntheses. This filter excludes linked external files without workflow metadata. Inspect the underlying passages before counting support.
 
 Use `--fts-query` when you want raw FTS5 syntax: phrase `"chain of thought"`, boolean `cot AND reasoning`, prefix `agent*`, column filter `title: prompting`. Use `--entries-only` to exclude linked external files.
 

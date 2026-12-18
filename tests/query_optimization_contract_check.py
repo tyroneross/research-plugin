@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+ADAPTIVE = "skills/research/references/adaptive-hierarchical-decomposition.md"
 QUERY_OPT = "skills/research/references/query-optimization.md"
 DEEP_ORCH = "skills/research/references/deep-orchestration.md"
 OPTIMIZE_CMD = "commands/optimize.md"
@@ -286,6 +287,19 @@ def main() -> int:
     qo_text = read(QUERY_OPT)
     if qo_text and not ("MQ1" in qo_text and "MQ2" in qo_text):
         FAILURES.append(f"{QUERY_OPT}: worked example must show at least two meta-questions")
+
+    # Check the shared decision rule wherever the host chooses or revisits a grouping.
+    require_ci(ADAPTIVE, "objective", "common parent", "candidate dimensions",
+               "material difference", "coverage", "cohesion", "split, merge or stop",
+               "one dimension per sibling set", "once per claim")
+    check_section_contract_columns(ADAPTIVE)
+    for name in ("query-optimization", "synthesis", "active-project-ingestion", "seeded-snowball"):
+        path = f"skills/research/references/{name}.md"
+        require(path, f"]({Path(ADAPTIVE).name})")
+        if "choose **ONE organizing dimension**" in read(path):
+            FAILURES.append(f"{path}: a global dimension conflicts with per-parent grouping")
+    require(SKILL, "references/adaptive-hierarchical-decomposition.md")
+    require(OPTIMIZE_CMD, "Adaptive Hierarchical Decomposition")
 
     # Deep-research orchestration contract
     require(

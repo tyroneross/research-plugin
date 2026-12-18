@@ -20,7 +20,7 @@ add another preflight call. The CLI accepts the same contract through inline
 }
 ```
 
-Supported fields: `query`, `task_shape`, `methods`, `approaches`, `depth`, `workflow`, `verification`, `domain`, `source_policy`, `computation`, `persist`, `allowed_execution`, `independent_tasks`, `available_capabilities`, and `overrides`. Unknown fields and invalid values fail validation. `overrides` accepts routing fields except `query`; booleans must be JSON booleans.
+Supported fields: `query`, `task_shape`, `methods`, `approaches`, `depth`, `workflow`, `verification`, `domain`, `source_policy`, `freshness`, `computation`, `persist`, `allowed_execution`, `independent_tasks`, `available_capabilities`, and `overrides`. Unknown fields and invalid values fail validation. `overrides` accepts routing fields except `query`; booleans must be JSON booleans.
 
 `approaches` accepts `seeded_snowball`, `earnings_analysis`, `financial_mechanisms`,
 `scenario_analysis`, `thematic_synthesis`, `longitudinal_update`, and
@@ -39,6 +39,7 @@ a candidate alone does not activate tools or change constraints.
 | Depth | `light`, `standard`, `deep`; effort only |
 | Verification | `standard`, `adjudication`; contested claims require a contradiction ledger and evidence review, not default debate |
 | Source policy | `supplied`, `local`, `web`, `mixed`; host access rules still apply |
+| Freshness | `corpus` for the latest state within supplied evidence, `external` when the question needs current outside evidence. Omit to use lexical hints. External freshness with local or supplied sources records a gap. |
 | Computation | `required`, `on_demand`, `forbidden`; explicit on_demand is preserved; forbidden calculations stay blocked |
 | Execution | `plan_only` (default), `local`, `agents`; availability does not grant permission |
 | Persistence | Boolean, independent of effort; explicit false wins at every depth |

@@ -25,7 +25,7 @@ Then emit, in order:
 1. **Input classification** — four registers, kept separate: USER-PROVIDED FACTS · WORKING HYPOTHESES · REQUESTED TESTS · UNSUPPORTED ASSUMPTIONS.
 2. **Decision card** — decision · what we must know by the end · flagship question(s) · required scope · required basis (unit + denominator) · minimum useful answer · what changes with the answer · requested output format.
 3. **Meta-question(s)** — one per decision. **Never merge distinct questions.** If two parts could be answered by different evidence and one could be true while the other is false, they are separate meta-questions and stay separate.
-4. **MECE sub-question groups** — themes named after the decision components; these become the output's section headings. Scope, direct answer, drivers, boundaries, and confidence are evidence checks *inside* each theme, never headings.
+4. **MECE sub-question groups** — at Q3–Q4 apply Adaptive Hierarchical Decomposition from the query optimization reference. Choose one dimension per sibling set based on the decision. Nest only material differences. Use decision components as headings and leaf paths in Section. Scope, direct answer, drivers, boundaries, and confidence are evidence checks *inside* each theme, never headings.
 5. **Section contracts** — one table per meta-question, columns: `Section | Exact question | Evidence required | Expected output | Completion rule`. Completion rules must be objectively checkable.
 6. **Readiness score** — 0–24 across decision, scope, time/period, definitions, evidence expectations, metrics/basis, comparisons, output requirements. Report before and after.
    - ≥ 18: proceed.

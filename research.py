@@ -22,6 +22,8 @@ import csv
 import hashlib
 import importlib
 import ipaddress
+import math
+from collections import Counter
 import json
 import os
 import platform
@@ -33,11 +35,13 @@ import stat
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from contextlib import redirect_stdout
 from datetime import datetime, date
 from decimal import Decimal, DecimalException, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
@@ -842,10 +846,14 @@ def _canonical_source_url(value: str) -> str:
     if port and not ((parsed.scheme.lower() == "http" and port == 80) or (parsed.scheme.lower() == "https" and port == 443)):
         netloc = f"{host}:{port}"
     path = parsed.path or "/"
-    return urllib.parse.urlunsplit((parsed.scheme.lower(), netloc, path, parsed.query, ""))
+    # Gmail routes messages in the fragment. Ordinary page anchors are not identities.
+    fragment = ""
+    if host == "mail.google.com" and path.startswith("/mail/") and "/" in parsed.fragment:
+        fragment = parsed.fragment
+    return urllib.parse.urlunsplit((parsed.scheme.lower(), netloc, path, parsed.query, fragment))
 
 
-def _entry_source_records(sources: list[Any], *, strict: bool = False):
+def _entry_source_records(sources: list[Any], *, strict: bool = False, reindex: bool = False):
     """Validate and prepare source metadata without touching disk or SQLite."""
     for item in sources:
         source = {"url": item} if isinstance(item, str) else dict(item or {})
@@ -872,7 +880,9 @@ def _entry_source_records(sources: list[Any], *, strict: bool = False):
             if not source.get("legacy_import") or not source.get("captured_at_unknown_reason"):
                 raise ValueError("unknown captured_at requires legacy_import and captured_at_unknown_reason")
         else:
-            _validate_iso_date(captured_at, "captured_at", timezone_required=True)
+            # Old canonical notes stored only a day. Rebuilding search creates no new observation.
+            legacy_day = reindex and "captured_at" not in source and re.fullmatch(r"\d{4}-\d{2}-\d{2}", captured_at)
+            _validate_iso_date(captured_at, "captured_at", timezone_required=not legacy_day)
         if published_at:
             _validate_iso_date(published_at, "published_at")
         if source.get("modified_at") or source.get("modified"):
@@ -1583,7 +1593,7 @@ def save_topic_scatter_warnings(slug: str, fm: dict[str, Any], content_root: Pat
     return lines
 
 
-def _entry_row(fm: dict, body: str, entry_path: Path) -> tuple:
+def _entry_row(fm: dict, body: str, entry_path: Path, *, reindex: bool = False) -> tuple:
     """Validate frontmatter and build the SQLite row before writes."""
     _slug_to_path(fm["slug"])
     if type(fm.get("corroboration", 0)) is not int:
@@ -1601,7 +1611,7 @@ def _entry_row(fm: dict, body: str, entry_path: Path) -> tuple:
         _validate_iso_date(fm.get(key), key)
     if not isinstance(fm.get("verification") or {}, dict):
         raise ValueError("verification must be an object")
-    list(_entry_source_records(fm.get("sources", []), strict=True))
+    list(_entry_source_records(fm.get("sources", []), strict=True, reindex=reindex))
     sections = split_sections(body)
     verification = fm.get("verification") or {}
     return (
@@ -1634,9 +1644,35 @@ def _atomic_write_text(path: Path, text: str) -> None:
             out.write(text)
             out.flush()
             os.fsync(out.fileno())
+        if path.is_file():
+            temporary.chmod(stat.S_IMODE(path.stat().st_mode))
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _mail_sources(entry: dict) -> set[str]:
+    """Compare message identities without revalidating a legacy note's timestamps."""
+    urls = set()
+    for source in entry.get("sources") or []:
+        if isinstance(source, dict):
+            source = source.get("url") or source.get("source_url")
+        if isinstance(source, str) and urllib.parse.urlsplit(source).hostname == "mail.google.com":
+            urls.add(_canonical_source_url(source))
+    return urls
+
+
+def _complete_run(conn: sqlite3.Connection, run_id: str, actor: dict[str, str], slug: str) -> None:
+    completed_at = now_iso()
+    changed = conn.execute(
+        "UPDATE research_runs SET status='completed', completed_at=? WHERE run_id=? AND status!='completed'",
+        (completed_at, run_id),
+    )
+    if changed.rowcount:
+        _append_event(conn, event_type="run.completed", run_id=run_id,
+                      actor_type=actor["actor_type"], actor_id=actor["actor_id"],
+                      payload={"completed_at": completed_at, "final_entry_slug": slug},
+                      actor_snapshot=actor)
 
 
 def cmd_save(args: argparse.Namespace) -> int:
@@ -1668,6 +1704,10 @@ def cmd_save(args: argparse.Namespace) -> int:
     fm.setdefault("corroboration", 0)
     actor = _actor_from_args(args)
     run_id = str(getattr(args, "run_id", None) or os.environ.get("RESEARCH_RUN_ID") or _new_id("run"))
+    if getattr(args, "batch", False) and (fm.get("research_run_id") or fm.get("provenance")):
+        # Attribution from an imported document is evidence, never authority for this run.
+        fm.setdefault("origin_provenance", {"research_run_id": fm.get("research_run_id"),
+                                            "provenance": fm.get("provenance")})
     fm["research_run_id"] = run_id
     fm["provenance"] = {
         "actor_type": actor["actor_type"],
@@ -1692,6 +1732,16 @@ def cmd_save(args: argparse.Namespace) -> int:
     except (TypeError, ValueError) as exc:
         print(f"ERROR: invalid frontmatter: {exc}", file=sys.stderr)
         return 2
+
+    # A same-day import with a reused subject must not replace a different message.
+    if getattr(args, "batch", False):
+        target = _slug_to_path(fm["slug"])
+        if target.is_file():
+            prior, _ = parse_frontmatter(target.read_text())
+            old, new = _mail_sources(prior), _mail_sources(fm)
+            if old != new and (prior.get("workflow") != "synthesis" or fm.get("workflow") != "synthesis"):
+                print(f"ERROR: different mail source for {fm['slug']}, choose a distinct slug", file=sys.stderr)
+                return 2
 
     # Collision resolution
     original_slug = fm["slug"]
@@ -1776,12 +1826,6 @@ def cmd_save(args: argparse.Namespace) -> int:
             run_id=run_id,
             observation_ids=observation_ids,
         )
-        prior_run_status = conn.execute("SELECT status FROM research_runs WHERE run_id=?", (run_id,)).fetchone()["status"]
-        completed_at = now_iso()
-        conn.execute(
-            "UPDATE research_runs SET status='completed', completed_at=COALESCE(completed_at, ?) WHERE run_id=?",
-            (completed_at, run_id),
-        )
         _append_event(
             conn,
             event_type="entry.saved",
@@ -1798,16 +1842,8 @@ def cmd_save(args: argparse.Namespace) -> int:
             },
             actor_snapshot=actor,
         )
-        if prior_run_status != "completed":
-            _append_event(
-                conn,
-                event_type="run.completed",
-                run_id=run_id,
-                actor_type=actor["actor_type"],
-                actor_id=actor["actor_id"],
-                payload={"completed_at": completed_at, "final_entry_slug": fm["slug"]},
-                actor_snapshot=actor,
-            )
+        if not getattr(args, "batch", False):
+            _complete_run(conn, run_id, actor, fm["slug"])
         _atomic_write_text(canonical, new_text)
     conn.close()
 
@@ -1835,6 +1871,7 @@ def cmd_save(args: argparse.Namespace) -> int:
     if src_path != canonical.resolve() and args.move_source:
         src_path.unlink()
 
+    args.saved_path = canonical
     print(f"Saved: {fm['slug']}")
     print(f"  Canonical: {canonical}")
     for proj, managed_link in project_outputs:
@@ -1855,8 +1892,8 @@ def _quote_fts_token(token: str) -> str:
     return '"' + token.replace('"', '""') + '"'
 
 
-def _plain_fts_query(query: str) -> str:
-    """Convert normal user text into a safe FTS5 AND query.
+def _plain_fts_query(query: str, *, any_term: bool = False) -> str:
+    """Convert normal user text into a safe FTS5 query (all terms by default).
 
     FTS5 treats punctuation such as hyphen as syntax in raw queries. Quoting each
     token keeps everyday searches like `research-plugin` from becoming parser
@@ -1868,21 +1905,19 @@ def _plain_fts_query(query: str) -> str:
         token = token.strip(" \t\r\n,;:!?()[]{}<>")
         if token:
             tokens.append(_quote_fts_token(token))
-    return " ".join(tokens)
+    return (" OR " if any_term else " ").join(tokens)
 
 
 def _search_entries(conn: sqlite3.Connection, args: argparse.Namespace, fts_query: str) -> list[dict]:
     where_clauses = ["entries_fts MATCH ?"]
     params: list[Any] = [fts_query]
-    if args.tag:
-        where_clauses.append("entries.tags LIKE ?")
-        params.append(f'%"{args.tag}"%')
-    if args.topic:
-        where_clauses.append("entries.topics LIKE ?")
-        params.append(f'%"{args.topic}"%')
-    if args.project:
-        where_clauses.append("entries.projects LIKE ?")
-        params.append(f'%"{args.project}"%')
+    for column, value in (("tags", args.tag), ("topics", args.topic), ("projects", args.project)):
+        if value:
+            where_clauses.append(f"EXISTS (SELECT 1 FROM json_each(entries.{column}) WHERE value = ?)")
+            params.append(value)
+    if getattr(args, "workflow", None):
+        where_clauses.append("entries.workflow = ?")
+        params.append(args.workflow)
     if args.status:
         where_clauses.append("entries.status = ?")
         params.append(args.status)
@@ -1895,7 +1930,7 @@ def _search_entries(conn: sqlite3.Connection, args: argparse.Namespace, fts_quer
                entries.reviewed,
                entries.confidence,
                entries.corroboration,
-               NULL AS project,
+               entries.projects,
                NULL AS relpath,
                bm25(entries_fts, 8.0, 6.0, 4.0, 2.0, 1.0) AS score,
                snippet(entries_fts, -1, '[', ']', ' ... ', 32) AS snippet
@@ -1906,11 +1941,15 @@ def _search_entries(conn: sqlite3.Connection, args: argparse.Namespace, fts_quer
         LIMIT ?
     """
     params.append(args.n)
-    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    rows = [dict(r) for r in conn.execute(sql, params)]
+    for row in rows:
+        projects = row["projects"] = json.loads(row["projects"] or "[]")
+        row["project"] = args.project or (projects[0] if len(projects) == 1 else None)
+    return rows
 
 
 def _search_linked_files(conn: sqlite3.Connection, args: argparse.Namespace, fts_query: str) -> list[dict]:
-    if args.entries_only or args.tag or args.topic or args.status:
+    if args.entries_only or args.tag or args.topic or args.status or getattr(args, "workflow", None):
         return []
     where_clauses = ["linked_files_fts MATCH ?"]
     params: list[Any] = [fts_query]
@@ -1943,7 +1982,7 @@ def _search_linked_files(conn: sqlite3.Connection, args: argparse.Namespace, fts
 def cmd_search(args: argparse.Namespace) -> int:
     ensure_db()
     conn = db_connect()
-    fts_query = args.query if args.fts_query else _plain_fts_query(args.query)
+    fts_query = args.query if args.fts_query else _plain_fts_query(args.query, any_term=getattr(args, "any_term", False))
     if not fts_query:
         print("ERROR: empty search query", file=sys.stderr)
         conn.close()
@@ -2133,6 +2172,10 @@ def _coverage_requirements(depth: str, workflow: str, web_required: bool) -> dic
     }
 
 
+ARC_HINT = (r"\b(?:research[- ]arc|active[- ](?:project[- ])?ingestion)\b"
+            r"|\b(?:emails?|messages?|mail)\b.*\bunderstanding\b.*\b(?:evolved|changed over time)\b")
+
+
 def _research_depth_profile(query: str) -> dict[str, Any]:
     text = " ".join(query.lower().split())
     words = re.findall(r"\b[\w-]+\b", text)
@@ -2182,6 +2225,10 @@ def _research_depth_profile(query: str) -> dict[str, Any]:
     if re.search(r"\b(no need to save|inline only|don't save|do not save)\b", text):
         reasons.append("User asked for inline-only or no persistence; depth is unchanged.")
 
+    if re.search(ARC_HINT, text):
+        score = max(score, 2)
+        reasons.append("Research arcs require dated evidence across sources.")
+
     if re.search(r"\b(deep|thorough|comprehensive|expansive|exhaustive|systematic|full)\s+(research|investigation|analysis|review)\b", text):
         score = max(score, 5)
         reasons.append("User explicitly requested deep research depth.")
@@ -2196,6 +2243,8 @@ def _research_depth_profile(query: str) -> dict[str, Any]:
     workflow = "general"
     if _matches_any(text, DEPTH_QUANT_PATTERNS):
         workflow = "quantitative"
+    elif re.search(ARC_HINT, text):
+        workflow = "synthesis"
     elif re.search(r"\bextract|collect|pull data|key claims|what does this say\b", text):
         workflow = "collection"
     elif re.search(r"\bsynthesize|executive summary|combine findings|what should we do\b", text):
@@ -2289,12 +2338,12 @@ RESEARCH_APPROACHES = {
 
 # Discovery hints are deliberately narrow and never select an approach themselves.
 APPROACH_HINTS = {
-    "seeded_snowball": r"\bsnowball\s+(?:research|search|from)\b|\bexpand\s+(?:from\s+)?(?:this|an?|the)\s+(?:idea|tip|source)\b|\b(?:tip|expert recommended|seed idea)\b.*\b(?:related|similar|principles|expand)\b",
+    "seeded_snowball": r"\bexpand\b.*\bsource search\b.*\b(?:repeatable|repeated|unsubstantiated|corroborated) claims?\b|\bsnowball\s+(?:research|search|from)\b|\bexpand\s+(?:from\s+)?(?:this|an?|the)\s+(?:idea|tip|source)\b|\b(?:tip|expert recommended|seed idea)\b.*\b(?:related|similar|principles|expand)\b",
     "earnings_analysis": r"\b(?:analy[sz]e|compare|summari[sz]e|update|brief|review)\b.*\b(?:earnings|quarterly results)\b|\bearnings\s+(?:analysis|update|brief|comparison)\b|\bquarter\b.*\b(?:results|guidance)\b",
     "financial_mechanisms": r"\b(?:why|explain|drivers?|attribut\w*)\b.*\b(?:margin|costs?|profitability)\b",
     "scenario_analysis": r"\b(?:compare|model|calculate|build|evaluate)\b.*\bscenarios?\b|\bscenario\s+analysis\b",
     "thematic_synthesis": r"\b(?:themes?|thematic|dissent)\b.*\b(?:interviews?|sources?|reports?|corpus)\b|\b(?:interviews?|sources?|reports?|corpus)\b.*\b(?:themes?|thematic|dissent)\b",
-    "longitudinal_update": r"\b(?:update|refresh|revisit)\b.*\b(?:prior|previous|existing)\s+(?:research|findings|evidence)\b|\b(?:themes?|claims?|evidence)\b.*\b(?:evolved|superseded|changed over time)\b",
+    "longitudinal_update": ARC_HINT + r"|\bunderstanding\b.*\b(?:evolved|changed over time)\b|\b(?:update|refresh|revisit)\b.*\b(?:prior|previous|existing)\s+(?:research|findings|evidence)\b|\b(?:themes?|claims?|evidence)\b.*\b(?:evolved|superseded|changed over time)\b",
     "expert_interview": r"\b(?:prepare|design|draft|prioriti[sz]e)\b.*\b(?:expert|interview)\b.*\b(?:questions?|guide|gaps?)\b|\bquestions?\b.*\b(?:expert call|expert interview)\b",
 }
 ROUTE_ENUMS = {
@@ -2303,6 +2352,7 @@ ROUTE_ENUMS = {
     "workflow": {"general", "collection", "synthesis", "quantitative"},
     "verification": {"standard", "adjudication"},
     "source_policy": {"supplied", "local", "web", "mixed"},
+    "freshness": {"corpus", "external"},
     "computation": {"required", "on_demand", "forbidden"},
     "allowed_execution": {"plan_only", "local", "agents"},
 }
@@ -2349,7 +2399,7 @@ def _research_route(request: dict[str, Any]) -> dict[str, Any]:
     profile = _research_depth_profile(query)
     text = query.lower()
     approach_candidates = [name for name, pattern in APPROACH_HINTS.items() if re.search(pattern, text)] if "approaches" not in values else []
-    hints = [("collect", r"\b(extract|collect|dataset)\b"), ("compare", r"\b(compare|versus|vs)\b"), ("survey", r"\b(landscape|survey|overview)\b"), ("explain", r"\b(why|explain|synthesize)\b")]
+    hints = [("collect", ARC_HINT + r"|\b(ingest|extract|collect|dataset)\b"), ("compare", r"\b(compare|versus|vs)\b"), ("survey", r"\b(landscape|survey|overview)\b"), ("explain", r"\b(why|explain|synthesize)\b")]
     shape = values.get("task_shape", next((name for name, pattern in hints if re.search(pattern, text)), "lookup"))
     # These are suggestions only. The host reads intent before accepting a method.
     method_hints = {"review": r"systematic review|meta-analysis", "qualitative": r"thematic analysis|interview coding", "measurement": r"psychometric|measurement validity", "causal": r"causal effect|causal inference", "forecast": r"\bforecast", "simulation": r"\bsimulat", "hypothesis": r"hypothesis generation", "experiment": r"design an experiment|randomized trial", "optimize": r"\boptimization\b", "formal": r"formal proof|prove a theorem", "archival": r"archival|historical records"}
@@ -2365,7 +2415,8 @@ def _research_route(request: dict[str, Any]) -> dict[str, Any]:
     blockers = []
     if computation_needed and computation == "forbidden":
         blockers.append("Calculation is required but execution of calculations is forbidden; return a plan or sourced inputs only.")
-    if profile["web_required"] and source_policy in {"supplied", "local"}:
+    freshness = values.get("freshness", "external" if profile["web_required"] else "corpus")
+    if freshness == "external" and source_policy in {"supplied", "local"}:
         blockers.append("Current external evidence is needed but source policy excludes web access; report the freshness gap.")
     required = {c for method in methods for c in RESEARCH_METHODS[method][1]}
     if computation == "on_demand":
@@ -2398,7 +2449,8 @@ def _research_route(request: dict[str, Any]) -> dict[str, Any]:
                                 "completion_rule": RESEARCH_APPROACHES[name][2]} for name in approaches],
         "depth": values.get("depth", profile["depth"]), "workflow": workflow,
         "verification": values.get("verification", "adjudication" if re.search(r"\b(contested|conflicting evidence|sources disagree|adversarial)\b", text) else "standard"), "domain": values.get("domain", "general"),
-        "source_policy": source_policy, "web_required": source_policy in {"web", "mixed"} or profile["web_required"],
+        "source_policy": source_policy, "freshness": freshness,
+        "web_required": source_policy in {"web", "mixed"} or freshness == "external",
         "persist": values.get("persist", profile["persist"]), "computation": computation,
         "allowed_execution": execution, "required_capabilities": required,
         "missing_capabilities": missing, "capabilities_checked": capabilities is not None,
@@ -2799,13 +2851,13 @@ def _rebuild_portfolio() -> Path:
     return out
 
 
-def _rebuild_indexes() -> None:
+def _rebuild_indexes(changed: set[str] | None = None) -> None:
     """Regenerate index.md / by-topic.md / by-project.md / indices/<topic>.md / inbound."""
     ensure_db()
     conn = db_connect()
     rows = [dict(r) for r in conn.execute(
         "SELECT slug, title, path, topics, projects, tags, reviewed, confidence, "
-        "corroboration, status FROM entries WHERE status != 'archived' ORDER BY reviewed DESC"
+        "corroboration, status, inbound FROM entries WHERE status != 'archived' ORDER BY reviewed DESC"
     ).fetchall()]
     for r in rows:
         r["topics"] = json.loads(r["topics"] or "[]")
@@ -2886,33 +2938,38 @@ def _rebuild_indexes() -> None:
                       f"({r['reviewed']}, {r['confidence']}, corroboration {r['corroboration']})\n")
         (indices_dir / f"{top}.md").write_text("".join(ml))
 
-    # Inbound link maintenance: scan Notes for [[slug]] refs, update each entry's inbound[]
-    slug_to_id = {r["slug"]: None for r in rows}
-    inbound_map: dict[str, set[str]] = {s: set() for s in slug_to_id}
-    for r in rows:
-        path = Path(r["path"])
-        if not path.exists():
+    # Only authored links count. Quoted Raw evidence is not a wiki relationship.
+    paths = {r["slug"]: Path(r["path"]) for r in rows}
+    inbound_map = {slug: set() for slug in paths}
+    previous = {r["slug"]: set(json.loads(r["inbound"] or "[]")) for r in rows}
+    for slug, path in paths.items():
+        if not path.is_file():
             continue
-        body = path.read_text()
-        for ref in re.findall(r"\[\[([^\]]+)\]\]", body):
-            ref = ref.strip()
-            # Strip archive/ prefix if present
-            ref = re.sub(r"^archive/", "", ref)
-            if ref in inbound_map and ref != r["slug"]:
-                inbound_map[ref].add(r["slug"])
-    # Persist inbound to DB + frontmatter
-    for r in rows:
-        inbound = sorted(inbound_map[r["slug"]])
-        conn.execute("UPDATE entries SET inbound = ? WHERE slug = ?",
-                     (json.dumps(inbound), r["slug"]))
-        # Update frontmatter too (non-destructive)
-        path = Path(r["path"])
-        if path.exists():
-            text = path.read_text()
-            fm, body = parse_frontmatter(text)
+        text = path.read_text()
+        match = FRONTMATTER_RE.match(text)
+        body = match.group(2) if match else text
+        authored = re.split(r"^##[ \t]+Raw[ \t]*$", body, maxsplit=1, flags=re.MULTILINE)[0]
+        refs = {ref.strip().removeprefix("archive/") for ref in re.findall(r"\[\[([^\]]+)\]\]", authored)}
+        for ref in re.findall(r"\]\((?:\./)?([^/()\s#]+)\.md(?:#[^)]*)?\)", authored):
+            if paths.get(ref) == path.with_name(ref + ".md"):
+                refs.add(ref)
+        for ref in refs:
+            if ref in inbound_map and ref != slug:
+                inbound_map[ref].add(slug)
+    for slug, refs in inbound_map.items():
+        # A batch may update its own notes and backlinks, never unrelated documents.
+        if changed is not None and slug not in changed:
+            if not changed.intersection(previous[slug] | refs):
+                continue
+            refs = (previous[slug] - changed) | (refs & changed)
+        inbound = sorted(refs)
+        value = json.dumps(inbound)
+        conn.execute("UPDATE entries SET inbound = ? WHERE slug = ? AND inbound IS NOT ?", (value, slug, value))
+        if paths[slug].is_file() and (changed is None or slug in changed or refs != previous[slug]):
+            fm, body = parse_frontmatter(paths[slug].read_text())
             if fm.get("inbound") != inbound:
                 fm["inbound"] = inbound
-                path.write_text(dump_frontmatter(fm, body))
+                _atomic_write_text(paths[slug], dump_frontmatter(fm, body))
     _write_source_indexes(conn)
     conn.commit()
     conn.close()
@@ -3439,7 +3496,7 @@ def _reingest(entry_path: Path) -> str:
     text = entry_path.read_text()
     fm, body = parse_frontmatter(text)
     fm = _normalise_entry_frontmatter(fm)
-    row = _entry_row(fm, body, entry_path)
+    row = _entry_row(fm, body, entry_path, reindex=True)
     conn = db_connect()
     conn.execute(
         """
@@ -3480,7 +3537,7 @@ def cmd_reindex_entry(args: argparse.Namespace) -> int:
     try:
         fm, body = parse_frontmatter(entry_path.read_text(), fatal=False)
         fm = _normalise_entry_frontmatter(fm)
-        _entry_row(fm, body, entry_path)
+        _entry_row(fm, body, entry_path, reindex=True)
         ensure_db()
         _reingest(entry_path)
     except (OSError, TypeError, ValueError) as exc:
@@ -4295,6 +4352,7 @@ def _source_ledger_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         """
         SELECT s.source_id, s.canonical_url, s.domain, s.source_kind, s.name,
+               MAX(o.published_at) AS published_at,
                CASE WHEN MIN(o.captured_at)='0001-01-01T00:00:00Z'
                     THEN 'unknown' ELSE MIN(o.captured_at) END AS first_captured_at,
                CASE WHEN MAX(o.captured_at)='0001-01-01T00:00:00Z'
@@ -4317,14 +4375,14 @@ def _write_source_indexes(conn: sqlite3.Connection) -> list[Path]:
     lines = [
         "# Research Source Ledger\n\n",
         f"Generated: {now_iso()}\n\n",
-        "| Source | Domain | First captured | Last captured | Runs | Entries |\n",
-        "|---|---|---:|---:|---:|---:|\n",
+        "| Source | Domain | Latest publication | First captured | Last captured | Runs | Entries |\n",
+        "|---|---|---|---:|---:|---:|---:|\n",
     ]
     for row in rows:
         label = row["name"] or row["canonical_url"]
         lines.append(
             f"| [{label}]({row['canonical_url']}) | {row['domain']} | "
-            f"{row['first_captured_at'] or ''} | {row['last_captured_at'] or ''} | "
+            f"{row['published_at'] or 'unknown'} | {row['first_captured_at'] or ''} | {row['last_captured_at'] or ''} | "
             f"{row['run_count']} | {row['entry_count']} |\n"
         )
     ledger.write_text("".join(lines))
@@ -6969,7 +7027,14 @@ def _draft_entry_from_md(path: Path, project: str | None, topics: list[str]) -> 
             "inbound": [],
         }
     else:
-        # Augment existing frontmatter
+        if not isinstance(fm, dict):
+            raise ValueError("frontmatter must be an object")
+        # Match save's treatment of explicit nulls before appending CLI tags.
+        for field in ("projects", "topics"):
+            if fm.get(field) is None:
+                fm[field] = []
+            if not isinstance(fm[field], list):
+                raise ValueError(f"{field} must be a list")
         if project and project not in (fm.get("projects") or []):
             fm.setdefault("projects", []).append(project)
         for t in topics:
@@ -6991,13 +7056,19 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         print(f"ERROR: path not found: {src}", file=sys.stderr)
         return 2
 
+    files = [src] if src.is_file() else sorted(
+        p for p in src.rglob("*") if p.is_file() and p.suffix.lower() in (".md", ".markdown")
+    )
+    if not files or (not args.inbox and src.is_file() and src.suffix.lower() not in (".md", ".markdown")):
+        print(f"No markdown files found at {src}", file=sys.stderr)
+        return 1
+
     if args.inbox:
         # Just copy raw files to the content-root inbox, no draft, no save
         ensure_layout()
         inbox = content_path("inbox")
         inbox.mkdir(parents=True, exist_ok=True)
         copied = 0
-        files = [src] if src.is_file() else [p for p in src.rglob("*.md")]
         for f in files:
             dest = inbox / f.name
             # If collision, suffix
@@ -7007,52 +7078,334 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                 n += 1
             shutil.copy2(f, dest)
             copied += 1
-            print(f"  inbox: {dest}")
-        print(f"\nCopied {copied} file(s) to {inbox}")
+            if not args.json:
+                print(f"  inbox: {dest}")
+        if args.json:
+            print(json.dumps({"copied": copied, "inbox": str(inbox)}))
+        else:
+            print(f"\nCopied {copied} file(s) to {inbox}")
         return 0
 
     topics = [t.strip() for t in (args.topics or "").split(",") if t.strip()]
-    files = [src] if src.is_file() else sorted(src.rglob("*.md"))
-    if not files:
-        print(f"No markdown files found at {src}", file=sys.stderr)
-        return 1
-
     drafts: list[dict] = []
+    seen: dict[str, Path] = {}
     for f in files:
-        if not f.suffix.lower() in (".md", ".markdown"):
-            continue
-        draft = _draft_entry_from_md(f, args.project, topics)
+        try:
+            draft = _draft_entry_from_md(f, args.project, topics)
+        except ValueError as exc:
+            print(f"ERROR: {f}: {exc}", file=sys.stderr)
+            return 2
+        slug = draft["frontmatter"].get("slug")
+        if isinstance(slug, str):
+            if slug in seen:
+                print(f"ERROR: duplicate slug {slug!r} in {seen[slug]} and {f}", file=sys.stderr)
+                return 2
+            seen[slug] = f
         drafts.append(draft)
 
-    if args.json:
-        print(json.dumps(drafts, indent=2, default=str))
-    else:
+    if not args.json:
         for d in drafts:
             fm = d["frontmatter"]
-            print(f"\n--- DRAFT: {fm['slug']} (from {d['source_path']}) ---")
+            print(f"\n--- DRAFT: {fm.get('slug', '(missing slug)')} (from {d['source_path']}) ---")
             print(dump_frontmatter(fm, d["body"]))
 
     if args.save:
-        ensure_layout()
-        ensure_db()
-        saved = 0
-        for d in drafts:
-            fm = d["frontmatter"]
-            tmp = content_path("inbox", f".ingest-{fm['slug']}.md")
-            tmp.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(dump_frontmatter(fm, d["body"]))
-            cmd_save(argparse.Namespace(
-                file=str(tmp),
-                move_source=True,
-                skip_symlink=False,
-                skip_index=False,
-                no_index=False,
-                with_project_index=False,
-            ))
-            saved += 1
-        print(f"\nSaved {saved} draft(s).")
+        run_id = getattr(args, "run_id", None) or os.environ.get("RESEARCH_RUN_ID") or _new_id("run")
+        # Never derive a staging path from untrusted frontmatter. Keep JSON on stdout.
+        output = sys.stdout
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(sys.stderr if args.json else output):
+            tmp = Path(directory) / "draft.md"
+            saved = 0
+            result = 0
+            actor = _actor_from_args(args)
+            try:
+                for d in drafts:
+                    tmp.write_text(dump_frontmatter(d["frontmatter"], d["body"]))
+                    save_args = argparse.Namespace(
+                        **actor, run_id=run_id, batch=True, file=str(tmp), move_source=False, skip_symlink=False,
+                        skip_index=True, no_index=True, with_project_index=False,
+                    )
+                    result = cmd_save(save_args)
+                    if result:
+                        print(f"Failed to save {d['source_path']} after {saved} save(s)", file=sys.stderr)
+                        break
+                    d["canonical_path"] = str(save_args.saved_path)
+                    saved += 1
+            finally:
+                if saved:
+                    _rebuild_indexes(changed={Path(d["canonical_path"]).stem for d in drafts[:saved]})
+                    _rebuild_portfolio()
+            for d in drafts[:saved]:
+                d["frontmatter"], d["body"] = parse_frontmatter(Path(d["canonical_path"]).read_text())
+            if saved:
+                conn = db_connect()
+                with conn:
+                    _append_event(conn, event_type="ingest.failed" if result else "ingest.completed",
+                                  run_id=run_id, actor_type=actor["actor_type"], actor_id=actor["actor_id"],
+                                  payload={"requested": len(drafts), "saved": saved,
+                                           "slugs": [d["frontmatter"]["slug"] for d in drafts[:saved]]},
+                                  actor_snapshot=actor)
+                    if not result:
+                        _complete_run(conn, run_id, actor, drafts[-1]["frontmatter"]["slug"])
+                conn.close()
+            if result:
+                if args.json:
+                    print(json.dumps({"error": "save failed", "failed": drafts[saved]["source_path"],
+                                      "saved": drafts[:saved]}, default=str), file=output)
+                return result
+            print(f"\nSaved {len(drafts)} draft(s).")
+    if args.json:
+        print(json.dumps(drafts, indent=2, default=str))
+    elif not args.save:
+        print("\n(dry run — pass --save to persist; or pipe to /research:save manually)")
+    return 0
+
+
+# ---------- adaptive grouping and evidence convergence ----------
+
+def _entropy(labels):
+    """Shannon entropy for one equally weighted observation per label, in bits."""
+    counts = Counter(labels)
+    n = sum(counts.values())
+    return math.fsum((k / n) * math.log2(n / k) for k in counts.values())
+
+
+def _partition_metrics(groups, targets):
+    """Aligned categorical labels. No numeric ordering is implied by a label."""
+    if not groups or len(groups) != len(targets):
+        raise ValueError("partition and target must cover the same nonempty population")
+    counts = Counter(groups)
+    n, k = len(groups), len(counts)
+    h, target_h = _entropy(groups), _entropy(targets)
+    joint = _entropy(zip(groups, targets))
+    gain = max(0.0, min(h, target_h, h + target_h - joint))
+    return {
+        "items": n, "groups": k, "sizes": sorted(counts.values(), reverse=True),
+        "partition_bits": h, "balance": h / math.log2(k) if k > 1 else None,
+        "effective_groups": 2 ** h, "singleton_share": sum(c == 1 for c in counts.values()) / n,
+        "same_group_probability": sum((c / n) ** 2 for c in counts.values()),
+        "target_bits": target_h, "residual_bits": target_h - gain, "gain_bits": gain,
+        "gain_ratio": gain / h if h else None,
+        "variation_of_information_bits": max(0.0, h + target_h - 2 * gain),
+    }
+
+
+def _grouping(tree, targets):
+    """Check a nested partition, retaining the local tradeoff for every split."""
+    leaves, checks = {}, []
+
+    def visit(node, path):
+        if isinstance(node, list):
+            if not node:
+                raise ValueError(f"empty group at {path}")
+            for item in node:
+                if item not in targets or item in leaves:
+                    raise ValueError(f"unknown or repeated item {item} at {path}")
+                leaves[item] = path
+            return node
+        if not isinstance(node, dict) or set(node) != {"dimension", "groups"}:
+            raise ValueError(f"expected a single dimension and groups at {path}")
+        dimension, children = node["dimension"], node["groups"]
+        if not _ep_text(dimension) or not isinstance(children, dict) or len(children) < 2:
+            raise ValueError(f"invalid dimension or redundant split at {path}")
+        members, labels = [], []
+        for name, child in children.items():
+            if not _ep_text(name):
+                raise ValueError("empty group name")
+            ids = visit(child, path + (name,))
+            members.extend(ids)
+            labels.extend([name] * len(ids))
+        metrics = _partition_metrics(labels, [targets[i] for i in members])
+        if metrics["gain_bits"] < 1e-12:
+            advice = "merge_for_this_target"
+        elif metrics["singleton_share"] == 1:
+            advice = "review_singletons"
+        else:
+            advice = "candidate_split"
+        checks.append({"path": path, "dimension": dimension, "advice": advice, **metrics})
+        return members
+
+    visit(tree, ())
+    missing = sorted(set(targets) - leaves.keys())
+    if missing:
+        raise ValueError(f"uncovered items: {missing}")
+    scores = _partition_metrics([leaves[i] for i in targets], list(targets.values()))
+    return {"assignments": leaves, "splits": checks, **scores}
+
+
+def _family_holdout(assignments, targets, sources):
+    """Fixed assignments, no fitting. Predict only on a unique out-of-family mode."""
+    counts = Counter()
+    for item, group in assignments.items():
+        family = sources[item]["family"]
+        if family is None:
+            counts["unscored"] += 1
+            continue
+        votes = Counter(targets[j] for j, other in assignments.items()
+                        if group == other and sources[j]["family"] not in (family, None))
+        modes = votes.most_common(2)
+        if not modes or (len(modes) > 1 and modes[0][1] == modes[1][1]):
+            counts["abstained"] += 1
+        else:
+            counts["correct" if modes[0][0] == targets[item] else "wrong"] += 1
+    return {key: counts[key] for key in ("correct", "wrong", "abstained", "unscored")}
+
+
+def _claim_state(observations, threshold):
+    families = {kind: sorted({o["family"] for o in observations
+                              if o["stance"] == kind and o["family"] is not None})
+                for kind in ("support", "oppose")}
+    stances = {o["stance"] for o in observations}
+    if "oppose" in stances:
+        status = "contested" if "support" in stances else "opposed"
+    elif len(families["support"]) >= threshold:
+        status = "corroborated"
+    elif families["support"]:
+        status = "limited_support"
+    elif "support" in stances:
+        status = "unknown_lineage"
     else:
-        print("\n(dry run \u2014 pass --save to persist; or pipe to /research:save manually)")
+        status = "unsubstantiated_in_scope"
+    return {"status": status, "families": families, "observations": list(observations)}
+
+
+def _evaluate_convergence(plan, root):
+    """Replay reviewed evidence. Identity and passage checks do not establish entailment."""
+    _ep_fields(plan, {"version", "objective", "target", "window", "min_families", "round_budget",
+                      "claims", "sources", "rounds", "partitions", "baseline"}, "convergence")
+    if (type(plan["version"]) is not int or plan["version"] != 1
+            or not _ep_text(plan["objective"]) or not _ep_text(plan["target"])):
+        raise ValueError("expected version 1, objective and target")
+    window, threshold, budget = plan["window"], plan["min_families"], plan["round_budget"]
+    if any(type(x) is not int or x < 1 for x in (window, threshold, budget)) or threshold < 2:
+        raise ValueError("positive integer window and budget required, min_families must be at least two")
+    claims, sources, rounds = plan["claims"], plan["sources"], plan["rounds"]
+    for mapping in (claims, sources, plan["partitions"]):
+        if not isinstance(mapping, dict) or not mapping or not all(map(_ep_text, mapping)):
+            raise ValueError("claims, sources and partitions require named items")
+    if not all(map(_ep_text, claims.values())) or len(set(claims.values())) != len(claims):
+        raise ValueError("claims must be distinct nonempty statements")
+    if not isinstance(rounds, list) or not 1 <= len(rounds) <= budget:
+        raise ValueError("expected one or more rounds within budget")
+    targets, identities, hashes = {}, set(), set()
+    for sid, source in sources.items():
+        _ep_fields(source, {"target", "basis", "path", "locator", "identity", "family", "sha256", "links"},
+                   sid, {"exclusion"})
+        if not all(_ep_text(source[key]) for key in ("target", "basis", "path", "locator", "identity")):
+            raise ValueError(f"{sid}: missing source metadata")
+        if source["family"] is not None and not _ep_text(source["family"]):
+            raise ValueError(f"{sid}: use null for unknown independence")
+        path = _evaluation_file(root, root, source["path"])
+        content = path.read_bytes()
+        digest = hashlib.sha256(content).hexdigest()
+        identity = _canonical_source_url(source["identity"])
+        if digest != source["sha256"] or digest in hashes or identity in identities:
+            raise ValueError(f"{sid}: changed or duplicate source")
+        hashes.add(digest)
+        identities.add(identity)
+        targets[sid] = source["target"]
+        fm, body = parse_frontmatter(content.decode("utf-8"), fatal=False)
+        if not isinstance(fm, dict) or fm.get("workflow") != "collection":
+            raise ValueError(f"{sid}: use a source note, not a synthesis")
+        references = fm.get("sources") or []
+        if len(references) != 1 or not isinstance(references[0], dict):
+            raise ValueError(f"{sid}: expected exactly one source per note")
+        ref = references[0]
+        if (_canonical_source_url(ref.get("url") or ref.get("source_url") or "") != identity
+                or ref.get("locator") != source["locator"]):
+            raise ValueError(f"{sid}: source identity or locator mismatch")
+        raw = split_sections(body)["raw"]
+        if not raw:
+            raise ValueError(f"{sid}: expected a Raw section")
+        if not isinstance(source["links"], dict) or (not source["links"] and not _ep_text(source.get("exclusion"))):
+            raise ValueError(f"{sid}: supply claim links or an exclusion reason")
+        for cid, link in source["links"].items():
+            _ep_fields(link, {"stance", "quote"}, f"{sid}/{cid}")
+            if cid not in claims or link["stance"] not in ("support", "oppose", "mention"):
+                raise ValueError(f"{sid}: invalid claim link {cid}")
+            if not _ep_text(link["quote"]) or link["quote"] not in raw:
+                raise ValueError(f"{sid}: missing passage for {cid}")
+
+    partitions = {name: _grouping(tree, targets) for name, tree in plan["partitions"].items()}
+    baseline = partitions[plan["baseline"]]
+    for result in partitions.values():
+        result["family_holdout"] = _family_holdout(result["assignments"], targets, sources)
+        pair = _partition_metrics([baseline["assignments"][i] for i in targets],
+                                  [result["assignments"][i] for i in targets])
+        result["distance_from_baseline_bits"] = pair["variation_of_information_bits"]
+        result["gain_over_baseline_bits"] = result["gain_bits"] - baseline["gain_bits"]
+
+    history = {cid: [] for cid in claims}
+    seen, signals, concepts = set(), set(), set()
+    trace, quiet = [], 0
+    for index, step in enumerate(rounds, 1):
+        _ep_fields(step, {"query", "access_gap", "inspected", "concepts"}, f"round {index}")
+        if not _ep_text(step["query"]) or type(step["access_gap"]) is not bool:
+            raise ValueError(f"round {index}: expected query and boolean access_gap")
+        ids, additions = step["inspected"], step["concepts"]
+        if any(not isinstance(a, list) or not all(map(_ep_text, a)) or len(a) != len(set(a))
+               for a in (ids, additions)) or not set(ids) <= sources.keys():
+            raise ValueError(f"round {index}: invalid inspected sources or concepts")
+        fresh = sorted(set(ids) - seen)
+        new_concepts = sorted(set(additions) - concepts)
+        if additions and not ids:
+            raise ValueError("concepts require inspected evidence")
+        concepts.update(additions)
+        seen.update(fresh)
+        changes = []
+        for sid in fresh:
+            source = sources[sid]
+            for cid, link in source["links"].items():
+                stance, family = link["stance"], source["family"]
+                history[cid].append({"source": sid, "family": family, "locator": source["locator"], **link})
+                signal = (cid, stance, family)
+                if stance != "mention" and (signal not in signals or family is None):
+                    signals.add(signal)
+                    changes.append(signal)
+        states = {cid: _claim_state(obs, threshold)["status"] for cid, obs in history.items()}
+        gaps = [cid for cid, status in states.items() if status != "corroborated"]
+        relevant = any(sources[sid]["links"] for sid in fresh)
+        qualified = relevant and not step["access_gap"] and not changes and not new_concepts and not gaps
+        quiet = quiet + 1 if qualified else 0
+        trace.append({"round": index, "query": step["query"], "new_sources": fresh,
+                      "new_concepts": new_concepts, "new_signals": changes, "claims": states,
+                      "access_gap": step["access_gap"], "quiet_rounds": quiet})
+    if seen != sources.keys():
+        raise ValueError(f"uninspected sources: {sorted(sources.keys() - seen)}")
+    if any(step["access_gap"] for step in rounds):
+        decision = "access_incomplete"
+    elif quiet >= window:
+        decision = "saturated_in_scope"
+    elif len(rounds) == budget:
+        decision = "budget_exhausted"
+    else:
+        decision = "continue"
+    return {"decision": decision, "unresolved": gaps, "rounds": trace, "partitions": partitions,
+            "inspected_sources": len(seen),
+            "known_families": len({s["family"] for s in sources.values()} - {None}),
+            "claims": {cid: {"statement": claims[cid], **_claim_state(obs, threshold)}
+                       for cid, obs in history.items()}}
+
+
+def cmd_convergence(args):
+    try:
+        path = Path(args.file).expanduser().resolve()
+        plan = _ep_json(path.read_text(encoding="utf-8"))
+        result = _evaluate_convergence(plan, path.parent)
+        report = {"version": 1, "plan_sha256": _sha256_text(_canonical_json(plan)),
+                  "engine_sha256": _file_sha256(Path(__file__)), "plan": plan, **result}
+        text = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False)
+        if args.out:
+            def private_file(name, flags):
+                return os.open(name, flags, 0o600)
+
+            with open(Path(args.out).expanduser(), "x", encoding="utf-8", opener=private_file) as f:
+                f.write(text + "\n")
+        else:
+            print(text)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        print(f"ERROR: invalid convergence run: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -7964,7 +8317,10 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--project")
     sp.add_argument("--status")
     sp.add_argument("--entries-only", action="store_true", help="Search only canonical saved entries, not linked external files")
-    sp.add_argument("--fts-query", action="store_true", help="Treat query as raw FTS5 syntax instead of safe plain text")
+    sp.add_argument("--workflow", choices=("general", "collection", "synthesis"), help="Limit to a saved entry workflow")
+    mode = sp.add_mutually_exclusive_group()
+    mode.add_argument("--any-term", action="store_true", help="Match any plain term or quoted phrase")
+    mode.add_argument("--fts-query", action="store_true", help="Treat query as raw FTS5 syntax instead of safe plain text")
     sp.add_argument("-n", type=int, default=20)
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_search)
@@ -8165,6 +8521,11 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--run-id", required=True)
     sp.set_defaults(func=cmd_run_metrics)
 
+    sp = sub.add_parser("convergence", help="Evaluate grouping and evidence convergence across reviewed rounds")
+    sp.add_argument("--file", required=True, help="Version 1 JSON plan with relative evidence paths")
+    sp.add_argument("--out", help="New JSON receipt file (default stdout)")
+    sp.set_defaults(func=cmd_convergence)
+
     sp = sub.add_parser("eval-check", help="Verify frozen external evaluation artifacts and independent audit records")
     sp.add_argument("--root", required=True, help="External evaluation root; no files are written")
     sp.add_argument("--require-query", action="append", help="Query id that must appear; repeat as needed")
@@ -8195,6 +8556,8 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--inbox", action="store_true", help="Just copy files to the content-root inbox, no draft/save")
     sp.add_argument("--save", action="store_true", help="Persist each draft via the normal save flow")
     sp.add_argument("--json", action="store_true")
+    for flag in ("run-id", "actor-type", "actor-id", "host", "session-id", "tool-version"):
+        sp.add_argument("--" + flag)
     sp.set_defaults(func=cmd_ingest)
 
     sp = sub.add_parser(

@@ -151,9 +151,10 @@ Key findings:
 - [Questions that remain unanswered]
 
 ## MECE Validation
-- **Dimension**: [chosen]
+- **Dimension**: [objective, primary dimension and reason for any deeper splits]
 - **Sections**: [list of section names]
-- **Overlap check**: [Pass/Fail — details if fail]
+- **Overlap check**: [one owner per finding, shared evidence cross-referenced]
+- **Grouping check**: [cohesion within siblings, material differences between them, where to stop]
 - **Coverage check**: [Pass/Fail — which evidence items are unaccounted for, if any]
 
 ## Confidence Assessment

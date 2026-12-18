@@ -142,9 +142,11 @@ When the user has collected evidence and needs structured output.
 - **Authorial** — Faithful account of what sources say. No interpretation. Use when: "what does the research say?"
 - **Executive** — Three-layer decision support (Findings → Implications → Open Questions). Use when: "what should we do?"
 
-**Sequential recommendation:** Run authorial first for ground truth, then executive for implications.
+- **Temporal / Research-Arc** — For active ingestion, trace dated changes and unresolved disagreements against the prior record.
 
-**MECE requirement:** Before drafting, choose ONE organizing dimension (Chronological / Structural / Stakeholder / Thematic) and validate no finding belongs in 2+ sections.
+Run authorial first, executive when decisions are in scope, and temporal last. Pair `references/active-project-ingestion.md` with the Temporal section of `references/synthesis.md` for longitudinal updates.
+
+**Adaptive Hierarchical Decomposition.** Choose one dimension per sibling set according to the reader’s objective. Use MECE to check the partition. Stop where finer detail would leave the answer unchanged. See `references/adaptive-hierarchical-decomposition.md` for the decision test.
 
 Full synthesis methodology and mode details: `references/synthesis.md`
 Output format specification: `references/output-contracts.md`
@@ -188,7 +190,7 @@ Before searching:
 1. **Classify the input** into four registers, kept separate for the whole run: USER-PROVIDED FACTS · WORKING HYPOTHESES · REQUESTED TESTS · UNSUPPORTED ASSUMPTIONS. Facts are not re-derived; hypotheses are tested, not assumed; assumptions are named or scoped out.
 2. **Decision card** — fill it before drafting anything: decision this research informs · what we must know by the end · flagship question(s) · required scope (entity/segment/geography/product/period) · required basis (unit + denominator) · minimum useful answer · what changes depending on the answer · the output format the user asked for.
 3. **Identify the meta-question(s)** — one per decision. Split test: could the two parts be answered by different evidence, and could one be true while the other is false? If yes, they are separate meta-questions.
-4. **Decompose each into MECE sub-question groups** — themes named after the **decision components**; these become the output's section headings. Scope, direct answer, drivers, boundaries, and confidence are evidence checks applied *inside* each theme, never the headings themselves.
+4. **Decompose each into MECE sub-question groups** — at Q3–Q4 use `references/adaptive-hierarchical-decomposition.md` to compare dimensions and select the broadest useful grouping. Name section headings after the **decision components**. Give each leaf a contract and let parents summarize. Scope, direct answer, drivers, boundaries, and confidence are evidence checks applied *inside* each theme, never the headings themselves.
 5. **Emit section contracts** — per meta-question, a table of `Section | Exact question | Evidence required | Expected output | Completion rule`. Completion rules must be objectively checkable ("two independent T1/T2 sources dated within 12 months, or the gap is stated"), never "answered".
 6. **Score readiness 0–24** across decision, scope, time/period, definitions, evidence expectations, metrics/basis, comparisons, output requirements. ≥18 proceed · 12–17 proceed with assumptions stated in the contract · <12 ask at most three targeted questions, or state assumptions and proceed if the user said "just research it".
 7. **Research type** — Determines strategy and output format:
@@ -208,7 +210,7 @@ Select sources based on research type. Always prefer higher-tier sources.
 
 When expanding from a seed idea, tip, or source, load [seeded-snowball.md](references/seeded-snowball.md). Assess the specific premise before expansion, record any corrected framing, and define the anchor, applicability boundary, budget, and stopping rule. Keep this host-executed overlay in the section contracts; it is not a new CLI `methods` value and does not change depth or persistence.
 
-**The section contracts from Phase 1 are the source plan.** Work one section at a time against its `Evidence required` column until its completion rule is met or provably unmeetable. A section that cannot be completed becomes a stated gap, never a quietly thinner section. No finding may satisfy two sections — if one does, the themes were not mutually exclusive and the contract is fixed rather than the evidence double-counted.
+**The section contracts from Phase 1 are the source plan.** Work one section at a time against its `Evidence required` column until its completion rule is met or provably unmeetable. A section that cannot be completed becomes a stated gap, never a quietly thinner section. Give each finding one primary section. Cross-reference shared evidence by ID without inflating corroboration.
 
 Before searching, create a **coverage map**:
 1. Name the required source lanes for this query: primary/original, independent, counter-evidence, temporal/currentness, and gaps.
@@ -275,6 +277,7 @@ Use `/research:extract <path>` — routes everything through `@tyroneross/omnipa
 4. Note gaps — missing data is a finding
 
 **Research discipline:**
+- For programmatic grouping or convergence checks, follow [convergence](references/convergence.md). Evaluate reviewed notes after each round with `research.py convergence`. Report unresolved claims, partition entropy, target gain and singleton share separately. Preserve a reproducible receipt outside the plugin.
 - For seeded snowball runs, follow labeled conceptual and citation relationships, record independent support separately from mentions, and retain excluded branches and the reason for stopping. Relevance radius is editorial; URL hop limits remain separate.
 - Record what each source actually says, not what you expected
 - Preserve failure evidence — if a promising lead was wrong, note it
@@ -369,7 +372,7 @@ For detailed methodology and output formats, consult:
 - **`references/source_scoring.md`** — Deterministic tier scoring pipeline (domain cache → rules → LLM residue)
 - **`references/collection.md`** — 4 collection modes (standard, technical PDF, concise, large corpus)
 - **`references/deep-research-architecture.md`** — Intake, parser routing, normalized evidence, search/fetch interface, and QA gates for expansive deep research
-- **`references/synthesis.md`** — 2 synthesis modes (authorial, executive) with MECE operationalization
+- **`references/synthesis.md`** — authorial, executive and temporal synthesis with MECE checks
 - **`references/quantitative-analysis.md`** — Quantitative/database workflow with generated Python analysis scripts and certainty rubric
 - **`references/output-contracts.md`** — Evidence package and synthesis output format specifications
 - **`references/templates.md`** — Output templates for each general research type

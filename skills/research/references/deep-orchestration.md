@@ -41,7 +41,7 @@ Phase 1 emits one contract table per meta-question:
 During execution:
 
 1. **Work one section at a time until its completion rule is met or provably unmeetable.** A section that cannot be completed becomes a stated gap, never a quietly thinner section.
-2. **Never let a finding satisfy two sections.** If it does, the themes were not mutually exclusive — fix the contract, do not double-count the evidence.
+2. **Give each finding one primary leaf.** Reference shared sources by ID across questions. Count each evidence family once per claim. Parent summaries inherit coverage and open gaps from their children.
 3. **Sections are independent for parallelism.** Fan out searches across sections where the host supports concurrency; keep the ledger single-writer so query attribution stays correct.
 4. **Contract drift is a finding.** If the real question turns out to be different from the contract, amend the contract explicitly and note the amendment — do not answer a question the user did not ask and present it as the answer.
 

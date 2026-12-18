@@ -1,6 +1,6 @@
 ---
 description: Bulk-ingest existing markdown files into ~/dev/research/ as draft entries
-argument-hint: <path> [--project foo] [--topics a,b,c] [--inbox] [--save]
+argument-hint: <path> [--project foo] [--topics a,b,c] [--inbox] [--save] [--json]
 allowed-tools: Bash, Read, Write
 ---
 
@@ -15,8 +15,10 @@ python3 "${RESEARCH_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT}}}/re
 **Modes**
 
 - No flags: print drafts to stdout, do not save. Inspect, fill in topics/tags, then call `/research:save` per file.
-- `--save`: persist each draft via the normal save flow (creates canonical file, project copy, symlink, indexes).
+- `--save`: persist each draft via the normal save flow (creates a canonical file and central project symlink, then refreshes indexes once per batch).
+- `--json` returns drafts for preview. After saving, it returns canonical paths, final slugs and persisted metadata. Check the exit status. Save receipts go to stderr. If a save fails, ingestion stops and indexes earlier saves. On a partial save, JSON reports the failed input and saved entries. Inspect the receipts before retrying. With `--inbox`, JSON reports the destination and count.
 - `--inbox`: copy raw files to `~/dev/research/inbox/` without any drafting or DB write. Use this to "park" sources you want to review later.
+- Each batch gets one run. Use a fresh `--run-id` or accept the generated ID. Pass `--actor-type`, `--actor-id`, `--host`, `--session-id` and `--tool-version` when known. Imported attribution stays in `origin_provenance`. Check `ingest.completed` for this batch, especially if an existing run ID was supplied.
 - `--project foo`: auto-tag drafts with the named project (must match a directory under `~/dev/git-folder/`).
 - `--topics a,b,c`: comma-separated topic list applied to every draft.
 

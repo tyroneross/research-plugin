@@ -31,6 +31,8 @@ Extract concepts and claims before expanding. Reuse source IDs, claim IDs, exact
 
 Work outward in rounds, comparing candidate branches before spending the next round's budget. A round is one bounded pass over the current frontier. Prioritize unresolved section-contract questions, independent evidence, and counter-evidence over merely similar content.
 
+For the local library, search distinctive terms and quoted phrases first. If the intersection misses relevant passages, use `research.py search 'term "second phrase"' --any-term --workflow collection`. Run separate queries for synonyms, technical names, failure cases and contrary results. Also check general entries and linked documents when in scope. Trace hits in syntheses back to primary observations. A matching slug, a shared mail domain or a high search rank does not establish claim support.
+
 Keep two kinds of expansion distinct:
 
 - **Concept expansion** — find governing principles, prerequisites, failure modes, implementation mechanisms, alternatives, generalizations, and analogies. Record why each connection answers the anchor and whether the connection is source-stated or host-inferred.
@@ -60,6 +62,10 @@ Apply the existing independence test before assigning `SUPPORTED`. Record shared
 Report recurrence as “independently supported in the sources inspected,” with the sources and conditions enumerated. Source presence establishes neither repeated endorsement nor expert consensus. Do not rank consensus or general frequency from this purposive sample. If the user needs a defensible prevalence estimate, define a population, eligibility and sampling protocol, and denominator as a separate review task. Compute any reported counts or ratios through the existing quantitative tools or reviewed Python; never estimate them from prose.
 
 ## 5. Stop and report why
+
+For a programmatic check with reviewed source notes, use [convergence](convergence.md) after each round. Keep the cumulative evidence plan separate from the orchestration manifest. Use its decision and gaps to choose further searches within the original scope.
+
+Apply [Adaptive Hierarchical Decomposition](adaptive-hierarchical-decomposition.md) when new evidence exposes different conditions or conflicting outcomes. Split a claim by condition only if the distinction changes its interpretation or test. Preserve the parent claim ID and map the evidence to each applicable child. Recheck unresolved branches. Regrouping by itself adds no evidence and does not establish saturation.
 
 Review the frontier after each round and record new applicable concepts, changes in independent support, contradictions, remaining gaps, and excluded branches. Choose a saturation window proportional to depth; two consecutive rounds with inspected sources but no material additions is a useful default, not a statistical guarantee.
 

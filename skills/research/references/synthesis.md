@@ -16,9 +16,9 @@ Synthesis transforms a collection of evidence into structured, actionable output
 
 ---
 
-## MECE Operationalization (Both Modes)
+## MECE Operationalization
 
-Before drafting any synthesis, choose **ONE organizing dimension**:
+Apply [Adaptive Hierarchical Decomposition](adaptive-hierarchical-decomposition.md). Choose one dimension per sibling set. Select the broadest grouping that retains consequential differences. These dimensions are examples.
 
 | Dimension | Use When | Example |
 |-----------|----------|---------|
@@ -27,12 +27,12 @@ Before drafting any synthesis, choose **ONE organizing dimension**:
 | **Stakeholder** | Different groups have different concerns | Impact assessment across teams |
 | **Thematic** | Cross-cutting topics emerge from evidence | Research findings across domains |
 
-**State the dimension and rationale** at the top of the synthesis.
+State the primary dimension and why it serves the objective. Keep chronology primary for Temporal mode. Use a different dimension within a period only when it explains a material change.
 
-**Self-check before finalizing:**
-1. "Can any finding belong in 2+ sections?" → If yes, reorganize or split the finding
-2. "Is any section empty?" → If yes, either it's a gap (note it) or the dimension is wrong
-3. "Does every evidence item have exactly one home?" → If no, MECE is violated
+**Self-check before finalizing**
+1. Each decision question and finding has one primary home. Reuse evidence by ID without counting it as new support.
+2. Siblings cover their parent. Mark missing answers as gaps. Check that items within a group belong together and differences across groups matter.
+3. Merge unnecessary splits. Preserve dissent, exceptions and any differences that would change the answer.
 
 ---
 
@@ -66,7 +66,7 @@ Before drafting any synthesis, choose **ONE organizing dimension**:
 [What the evidence doesn't address that the research question requires]
 
 ## MECE Validation
-- Dimension: [chosen dimension]
+- Dimension: [primary dimension, purpose and any material child splits]
 - Sections: [list]
 - Overlap check: [result]
 - Coverage check: [result]

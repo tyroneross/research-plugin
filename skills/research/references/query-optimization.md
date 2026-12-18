@@ -57,7 +57,7 @@ Write each as: `MQ1: <one interrogative task, scope explicit, period explicit, b
 
 ## Step 4 — Decompose into MECE sub-question groups
 
-For each meta-question, decompose into sub-questions and group them into **themes named after the decision components** — these become the output's section headings.
+For each meta-question, apply [Adaptive Hierarchical Decomposition](adaptive-hierarchical-decomposition.md) at Q3–Q4. Compare candidate dimensions against the objective before testing MECE. Start flat and split only when the difference changes what the reader needs to know or do. Name headings after decision components. Use one dimension per sibling set. Reconsider the dimension independently within each child.
 
 - Themes must be collectively exhaustive against the meta-question and mutually exclusive of each other. Validate: no sub-question belongs in two themes; nothing needed for the decision falls outside all themes.
 - **Scope, direct answer, drivers, boundaries, and confidence are evidence checks applied *inside* each theme — never the section headings themselves.** Headings named "Scope" and "Confidence" produce a report about the research instead of a report about the decision.
@@ -77,7 +77,7 @@ Per-sub-question standard:
 
 ## Step 5 — Emit section contracts
 
-The deliverable of optimization is a table per meta-question. Phase 2 consumes it as the source plan; Phase 4/5 checks it off as the coverage summary.
+The deliverable of optimization is a table per meta-question. For nested questions, put the path in Section and contract the leaves only. A parent summarizes its children. Phase 2 consumes it as the source plan; Phase 4/5 checks it off as the coverage summary.
 
 | Section | Exact question | Evidence required | Expected output | Completion rule |
 |---|---|---|---|---|
